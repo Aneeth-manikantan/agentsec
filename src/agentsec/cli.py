@@ -88,5 +88,46 @@ def scan(path: str = typer.Argument(..., help="Folder with Terraform code."),
     typer.echo(f"\nFull result: {out}")
 
 
+@app.command("deps")
+def deps(path: str = typer.Argument(..., help="Python project folder."),
+         out: str = typer.Option("out/deps.json", help="Where to write the full JSON result.")):
+    """Check Python dependencies: advisories, exploitation signals, reachability and the policy decision."""
+    from dataclasses import asdict
+    from pathlib import Path
+
+    from agentsec.deps.advisories import collect
+    from agentsec.deps.lockfiles import find_packages
+    from agentsec.deps.policy import decide
+    from agentsec.deps.reachability import advisory_symbols, analyse
+    from agentsec.kg.query import KnowledgeGraph
+
+    root = Path(path)
+    packages = find_packages(root)
+    typer.echo(f"Packages: {len(packages)} ({', '.join(f'{p.name}=={p.version}' for p in packages)})")
+    kg = KnowledgeGraph()
+    advisories = collect(packages, kg=kg)
+    results = []
+    for adv in advisories:
+        reach = analyse(root, adv.package, advisory_symbols(f"{adv.summary}\n{adv.details}", adv.package))
+        dec = decide(adv, reach)
+        ctx = kg.cve_context(adv.key, adv.cwes) if adv.key.startswith("CVE-") else {}
+        results.append({"advisory": asdict(adv), "reachability": asdict(reach), "decision": asdict(dec),
+                        "attack_techniques": [t["technique_id"] for t in ctx.get("techniques_direct", [])]})
+    order = {"critical": 0, "high": 1, "medium": 2, "low": 3}
+    results.sort(key=lambda r: (order[r["decision"]["priority"]], -(r["advisory"]["epss"] or 0)))
+    Path(out).parent.mkdir(parents=True, exist_ok=True)
+    Path(out).write_text(json.dumps({"root": str(root), "results": results}, indent=2))
+
+    typer.echo(f"Advisories (merged by CVE): {len(results)}\n")
+    typer.echo(f"{'priority':9} {'action':9} {'package':10} {'advisory':16} {'KEV':4} {'EPSS':6} reachability")
+    for r in results:
+        a, d, rc = r["advisory"], r["decision"], r["reachability"]
+        where = f" ({rc['symbol_hits'][0]['file']}:{rc['symbol_hits'][0]['line']})" if rc["symbol_hits"] else ""
+        epss = f"{a['epss']:.3f}" if a["epss"] is not None else "-"
+        typer.echo(f"{d['priority']:9} {d['action']:9} {a['package']:10} {a['key']:16} {'yes' if a['in_kev'] else 'no':4} "
+                   f"{epss:6} {rc['status']}{where}")
+    typer.echo(f"\nFull result: {out}")
+
+
 if __name__ == "__main__":
     app()
