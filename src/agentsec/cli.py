@@ -232,6 +232,31 @@ def map_gaps(scan_json: str = typer.Argument("out/scan.json", help="Output of `a
                "Review them with `agentsec review`.")
 
 
+@app.command("eval")
+def evaluate(scenario: list[str] = typer.Option(None, help="Scenario name(s); default: all in eval/ground_truth.yaml."),  # noqa: B008
+             provider: str = typer.Option("bedrock", help="bedrock (model from .env) or anthropic."),
+             token_budget: int = typer.Option(150000, help="Token budget PER SCENARIO.")):
+    """Run the agent team on CloudGoat scenarios and score it against their known attack routes."""
+    from datetime import datetime
+    from pathlib import Path
+
+    from agentsec.eval.runner import run_eval
+    from agentsec.kg.query import KnowledgeGraph
+
+    client, tiers = _client(provider)
+    out_dir = Path("out/eval") / datetime.now().strftime("%Y%m%d-%H%M%S")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    live = (out_dir / "live.log").open("a", buffering=1)
+
+    def log(msg: str) -> None:
+        line = f"[{datetime.now():%H:%M:%S}] {msg}"
+        print(line, flush=True)
+        live.write(line + "\n")
+
+    report = run_eval(client, KnowledgeGraph(), tiers, scenario or None, token_budget, out_dir, log_fn=log)
+    typer.echo("\n" + report.read_text())
+
+
 @app.command("review")
 def review(reviewer: str = typer.Option(..., prompt="Your name (recorded with each decision)"),
            which: str = typer.Option("gaps", help="gaps (gap_mapping.yaml) or crosswalk (checkov_to_prowler.yaml)."),

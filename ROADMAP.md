@@ -32,6 +32,14 @@ Milestones M0–M4 are built, and a first cut of the agent team runs end to end 
 | 28 Nov | A2 defender ↔ re-attack loop, up to 3 rounds with feedback, whitespace-tolerant edits | Done |
 | 28 Nov | Token budget (`--token-budget` / `AGENTSEC_TOKEN_BUDGET`): per-agent allowances checked before each call, graceful hand-in | Done. The first budgeted run (150k) overshot by 13% and starved sceptics and defenders; fixed in `dc85260`, not yet re-run |
 
+| 28 Nov | Sceptics get the cited code in their prompt; unused budget rolls over; default budget 450k | Done. 450k run: 400k used, 9 paths, 7 confirmed, 2 rejected, 0 uncertain, 4 of 4 fixes blocked |
+| 28 Nov | B1 AWS Security Hub as a second source (140 PCI DSS v4.0.1 controls parsed from the AWS docs) | Done. 11 check→requirement links on TerraGoat now reach high confidence |
+| 28 Nov | B2 `agentsec map-gaps`: agent drafts NIST IR 8477 links for unlinked checks | Done. 69 draft links for 39 of 40 checks, 26.7k tokens. Privilege escalation → PCI DSS 7.2.1 (draft) |
+| 28 Nov | B3 `agentsec review`: human accept / reject / edit, recorded with name and date | Done. **No mappings reviewed yet: needs a human** |
+| 28 Nov | D1 `agentsec eval`: CloudGoat ground truth (5 scenarios) and scoring | Built and tested. Not run yet |
+
+**Found while building B2:** Prowler's DORA mapping links IAM privilege-escalation checks to DORA **Article 30**, which is about contractual provisions with ICT third-party providers. That looks wrong. Treat Prowler's DORA links with caution until reviewed (B5).
+
 **Budgeted run, 150k (`out/team/20261128-001328/`):** 7 paths, 3 confirmed, 2 fixed and blocked on re-attack, 1 stopped by the budget. Compliance per path dropped from up to 97 links to requirement-level lists. Sceptic and defender quality was low in this run, because the attackers used about 92% of the budget.
 
 ## Phase A: Make the agent team reliable

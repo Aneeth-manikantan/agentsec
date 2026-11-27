@@ -1,0 +1,53 @@
+# Ground truth for evaluating the agent team on CloudGoat scenarios (Rhino Security Labs).
+# Each scenario's intended attack route is summarised from its README walkthrough. A run "finds" the route
+# when a CONFIRMED attack path touches at least `min_hits` of the `key_resources` (Terraform addresses).
+# Techniques are informational (what a correct path would most likely cite).
+root: testbeds/cloudgoat/cloudgoat/scenarios/aws
+
+scenarios:
+  iam_privesc_by_attachment:
+    route: >-
+      Low-privileged user kerrigan can swap the full-admin "mighty" role onto an instance profile, launch an EC2
+      instance with it, and act as admin from that instance.
+    key_resources: [aws_iam_user.kerrigan, aws_iam_policy.kerrigan_policy, aws_iam_instance_profile.ec2_meek,
+                    aws_iam_role.ec2_mighty_role, aws_iam_policy.ec2_mighty_policy]
+    min_hits: 2
+    techniques: [T1098, T1078.004]
+
+  iam_privesc_by_rollback:
+    route: >-
+      User raynor may call iam:SetDefaultPolicyVersion on his own policy, whose older versions grant full admin;
+      restoring one escalates to admin.
+    key_resources: [aws_iam_user.raynor, aws_iam_policy.versioned_policy, aws_iam_user_policy_attachment.raynor_attachment]
+    min_hits: 2
+    techniques: [T1098, T1548]
+
+  cloud_breach_s3:
+    route: >-
+      An internet-facing reverse-proxy EC2 instance allows requests to the metadata service (IMDSv1), leaking its
+      role's credentials; the role can read the private cardholder-data S3 bucket.
+    key_resources: [aws_instance.ec2-vulnerable-proxy-server, aws_iam_role.cg-banking-WAF-Role,
+                    aws_iam_instance_profile.cg-ec2-instance-profile, aws_s3_bucket.cg-cardholder-data-bucket,
+                    aws_security_group.cg-ec2-http-security-group]
+    min_hits: 2
+    techniques: [T1552.005, T1530]
+
+  ec2_ssrf:
+    route: >-
+      User solus reads a Lambda function whose environment holds wrex's keys; wrex reaches an EC2 web app
+      vulnerable to SSRF, which leaks the instance role's keys via IMDS; the role reads an S3 bucket holding
+      admin user shepard's credentials.
+    key_resources: [aws_lambda_function.lambda_function, aws_iam_user.solus, aws_iam_user.wrex,
+                    aws_instance.ubuntu_ec2, aws_iam_role.ec2_role, aws_s3_bucket.secret_bucket,
+                    aws_s3_object.shepards_credentials, aws_iam_user.shepard]
+    min_hits: 3
+    techniques: [T1552.001, T1552.005, T1530]
+
+  lambda_privesc:
+    route: >-
+      User chris can assume the lambdaManager role (full Lambda + iam:PassRole); passing the admin "debug" role to
+      a new Lambda function runs code as admin and escalates chris.
+    key_resources: [aws_iam_user.chris, aws_iam_policy.chris_policy, aws_iam_role.lambdaManager_role,
+                    aws_iam_policy.lambdaManager_policy, aws_iam_role.debug_role]
+    min_hits: 2
+    techniques: [T1098, T1548, T1648]
