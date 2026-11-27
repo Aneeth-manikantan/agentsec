@@ -45,5 +45,48 @@ def kg_query(kind: str = typer.Argument(..., help="technique | check | cve | aws
     typer.echo(json.dumps(fn(value), indent=2, default=str))
 
 
+@app.command("scan")
+def scan(path: str = typer.Argument(..., help="Folder with Terraform code."),
+         out: str = typer.Option("out/scan.json", help="Where to write the full JSON result.")):
+    """Scan Terraform with Checkov and map every finding to PCI DSS and DORA."""
+    from collections import Counter
+    from dataclasses import asdict
+    from pathlib import Path
+
+    from agentsec.compliance.mapper import ComplianceMapper
+    from agentsec.iac.checkov_runner import run_checkov
+    from agentsec.iac.terraform import load_inventory
+    from agentsec.kg.query import KnowledgeGraph
+
+    root = Path(path)
+    inventory = load_inventory(root)
+    findings = run_checkov(root)
+    mapper = ComplianceMapper(KnowledgeGraph())
+    mapped = {cid: mapper.map_check(cid) for cid in sorted({f.check_id for f in findings})}
+
+    results = []
+    for f in findings:
+        m = mapped[f.check_id]
+        results.append({**f.to_dict(), "relationship": m.relationship, "confidence": m.confidence,
+                        "compliance": [asdict(link) for link in m.links]})
+    Path(out).parent.mkdir(parents=True, exist_ok=True)
+    Path(out).write_text(json.dumps({"root": str(root), "resources": len(inventory), "findings": results}, indent=2))
+
+    conf = Counter(r["confidence"] for r in results)
+    pci = Counter(link["requirement_id"].split(".")[0] for r in results for link in r["compliance"]
+                  if link["framework"].startswith("PCI"))
+    dora = Counter(link["requirement_id"] for r in results for link in r["compliance"] if link["framework"] == "DORA")
+    typer.echo(f"Resources: {len(inventory)}   Findings: {len(findings)} ({len(mapped)} distinct checks)")
+    typer.echo("Compliance confidence per finding: " + ", ".join(f"{k}={v}" for k, v in sorted(conf.items())))
+    typer.echo("PCI DSS requirements touched (finding count): "
+               + ", ".join(f"Req {k}: {v}" for k, v in sorted(pci.items(), key=lambda x: (len(x[0]), x[0]))))
+    typer.echo("DORA articles touched: " + ", ".join(f"{k}: {v}" for k, v in sorted(dora.items())))
+    gaps = sorted({(r["check_id"], r["check_name"]) for r in results if r["confidence"] in ("gap",)})
+    typer.echo(f"\nNo compliance link yet ({len(gaps)} checks, candidates for our gap mapping):")
+    for cid, name in gaps:
+        typer.echo(f"  {cid:12} {name[:90]}")
+    typer.echo(f"\nFull result: {out}")
+
+
 if __name__ == "__main__":
     app()
