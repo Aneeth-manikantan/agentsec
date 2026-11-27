@@ -232,5 +232,41 @@ def map_gaps(scan_json: str = typer.Argument("out/scan.json", help="Output of `a
                "Review them with `agentsec review`.")
 
 
+@app.command("review")
+def review(reviewer: str = typer.Option(..., prompt="Your name (recorded with each decision)"),
+           which: str = typer.Option("gaps", help="gaps (gap_mapping.yaml) or crosswalk (checkov_to_prowler.yaml)."),
+           check: str = typer.Option("", help="Only review this check ID.")):
+    """Accept, reject or correct draft compliance mappings. Only reviewed links count as audit evidence."""
+    from agentsec.compliance import review as rv
+
+    if which == "gaps":
+        items = [x for x in rv.gap_drafts() if not check or x["check_id"] == check]
+        typer.echo(f"{len(items)} draft gap links to review. [a]ccept / [r]eject / [e]dit requirement / [s]kip / [q]uit\n")
+        for x in items:
+            typer.echo(f"{x['check_id']}  {x['name']}\n  → {x['framework']} {x['requirement']}  ({x['rel']}, "
+                       f"model confidence {x.get('confidence')})\n  why: {x['why']}")
+            ans = typer.prompt("  decision", default="s").strip().lower()[:1]
+            if ans == "q":
+                break
+            if ans in ("a", "r", "e"):
+                new = typer.prompt("  correct requirement ID") if ans == "e" else None
+                note = typer.prompt("  note (optional)", default="", show_default=False)
+                rv.decide_gap(x["check_id"], x["requirement"], {"a": "accept", "r": "reject", "e": "edit"}[ans],
+                              reviewer, note, new)
+                typer.echo("  saved")
+    else:
+        items = [x for x in rv.crosswalk_drafts() if not check or x["check_id"] == check]
+        typer.echo(f"{len(items)} unreviewed crosswalk entries. [a]ccept / [r]eject / [s]kip / [q]uit\n")
+        for x in items:
+            typer.echo(f"{x['check_id']} → Prowler {x.get('prowler')} ({x.get('rel')}), Security Hub "
+                       f"{x.get('sh', [])} ({x.get('sh_rel', 'none')})\n  why: {x.get('why')}")
+            ans = typer.prompt("  decision", default="s").strip().lower()[:1]
+            if ans == "q":
+                break
+            if ans in ("a", "r"):
+                rv.decide_crosswalk(x["check_id"], {"a": "accept", "r": "reject"}[ans], reviewer)
+                typer.echo("  saved")
+
+
 if __name__ == "__main__":
     app()

@@ -31,6 +31,10 @@ def render(result: dict) -> str:
     c = result["cost"]
     verdicts = Counter(p.get("skeptic", {}).get("verdict", "?") for p in paths)
     fixes = Counter(p["fix"]["status"] for p in paths if p.get("fix"))
+    rc = {"reviewed": 0, "draft": 0}
+    for p in paths:
+        for link in p.get("compliance", []):
+            rc["reviewed" if link.get("review_status") == "reviewed" else "draft"] += 1
     out = [
         "# Security Evidence Report (code-verified)",
         "",
@@ -40,6 +44,7 @@ def render(result: dict) -> str:
         f"- Attack paths proposed: {len(paths)} · confirmed {verdicts['confirmed']} · rejected {verdicts['rejected']}"
         f" · uncertain {verdicts['uncertain']}",
         f"- Fixes: {fixes['blocked']} blocked on re-attack · {fixes['needs_human']} need a human",
+        f"- Compliance links: {rc['reviewed']} reviewed by a human, {rc['draft']} still draft",
         f"- Tokens: {c['input_tokens']:,} in / {c['output_tokens']:,} out over {len(c['entries'])} model calls"
         + (f" (budget {c['token_budget']:,}{', reached' if c.get('budget_reached') else ''})"
            if c.get("token_budget") else ""),
