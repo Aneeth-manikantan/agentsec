@@ -24,6 +24,7 @@ from agentsec.agents.router import Task, pick
 from agentsec.agents.tools import code_tools, knowledge_tools
 from agentsec.compliance.mapper import ComplianceMapper, req_level
 from agentsec.iac.checkov_runner import run_checkov
+from agentsec.iac.context import context_for
 from agentsec.iac.terraform import load_inventory
 
 _EVENT_SINK = None
@@ -128,6 +129,11 @@ def skeptic(client, path: dict, tools, log, tiers=None, root: Path | None = None
     user = f"Check this attack path step by step:\n{json.dumps(path, indent=1)}"
     if root is not None:
         user += f"\n\nThe code each step cites:\n{cited_code(root, path)}"
+        user += ("\n\nRelated code. Facts that make a step work often live here, not in the cited lines: "
+                 "attachments that link a policy to a user or role, policy documents loaded with file(), "
+                 "provisioner commands that create resources outside Terraform (for example extra policy "
+                 "versions). Check it before rejecting a step for 'missing' evidence.\n"
+                 + context_for(root, load_inventory(root), {s.get("resource", "") for s in path.get("steps", [])}))
     res = run_agent(client, pick(Task.SKEPTIC, {"iam"}, tiers=tiers), system, user, tools, task="skeptic",
                     output_schema=SKEPTIC_SCHEMA, cost_log=log, max_turns=20)
     return res.output if isinstance(res.output, dict) else {"verdict": "uncertain", "confidence": 0,
@@ -150,10 +156,13 @@ def defender(client, path: dict, tools, log, tiers=None, feedback: str | None = 
                                                             "breaks_path_at_step": 0, "edits": []}
 
 
-def recheck(client, path: dict, patch_diff: str, tools, log, tiers=None) -> dict:
+def recheck(client, path: dict, patch_diff: str, tools, log, tiers=None, root: Path | None = None) -> dict:
     system = (f"{FRAME}\nYou are the attacker again, re-attacking after a fix. The repository you can read now "
               "includes the fix. Decide honestly whether the attack path (or a trivial variant of it) is still possible.")
     user = f"Original attack path:\n{json.dumps(path, indent=1)}\n\nThe fix that was applied:\n{patch_diff}"
+    if root is not None:
+        user += ("\n\nThe code around the path as it is NOW, after the fix:\n"
+                 + context_for(root, load_inventory(root), {s.get("resource", "") for s in path.get("steps", [])}))
     res = run_agent(client, pick(Task.REVIEW_CODE, {"iam"}, tiers=tiers), system, user, tools, task="recheck",
                     output_schema=RECHECK_SCHEMA, cost_log=log, max_turns=15)
     return res.output if isinstance(res.output, dict) else {"still_possible": True, "confidence": 0,
@@ -302,7 +311,7 @@ def fix_path(client, path: dict, root: Path, kg, findings, cost, tiers=None, max
                 continue
             current = run_checkov(work)
             ptools = knowledge_tools(kg) + code_tools(work, load_inventory(work), current)
-            rc = recheck(client, path, "\n".join(repo_diff(root, work)), ptools, cost, tiers)
+            rc = recheck(client, path, "\n".join(repo_diff(root, work)), ptools, cost, tiers, root=work)
             entry["recheck"] = rc
             if not rc.get("still_possible"):
                 status = "blocked"
