@@ -18,8 +18,10 @@ def _status(p: dict) -> str:
     return STATUS_TEXT.get(fix["status"], fix["status"])
 
 
-def _reqs(comp: list[dict], fw_prefix: str, strip: str = "") -> str:
-    reqs = sorted({x["requirement"].removeprefix(strip) for x in comp if x["framework"].startswith(fw_prefix)},
+def _reqs(comp: list[dict], fw_prefix: str, strip: str = "", top: bool = False) -> str:
+    """Requirement list; `top` collapses PCI DSS to top-level requirements (1-12, A1-A3) for the summary."""
+    reqs = sorted({(x["requirement"].split(".")[0] if top else x["requirement"]).removeprefix(strip)
+                   for x in comp if x["framework"].startswith(fw_prefix)},
                   key=lambda s: [int(t) if t.isdigit() else t for t in s.replace("A", "99.").split(".")])
     return ", ".join(reqs)
 
@@ -49,7 +51,7 @@ def render(result: dict) -> str:
         "",
         "## Summary",
         "",
-        "| ID | Path | Found by | Sceptic | Status | PCI DSS | DORA |",
+        "| ID | Path | Found by | Sceptic | Status | PCI DSS (top-level) | DORA |",
         "| --- | --- | --- | --- | --- | --- | --- |",
     ]
     for p in paths:
@@ -57,7 +59,7 @@ def render(result: dict) -> str:
         sk = p.get("skeptic", {})
         conf = float(sk.get("confidence") or 0)
         out.append(f"| {p['id']} | {p['title']} | {p['found_by']} | {sk.get('verdict')} ({conf:.2f}) "
-                   f"| {_status(p)} | {_reqs(comp, 'PCI') or 'gap'} | {_reqs(comp, 'DORA', 'DORA-') or '-'} |")
+                   f"| {_status(p)} | {_reqs(comp, 'PCI', top=True) or 'gap'} | {_reqs(comp, 'DORA', 'DORA-') or '-'} |")
     for p in paths:
         sk = p.get("skeptic", {})
         out += ["", f"## {p['id']}: {p['title']}", "", f"**Goal:** {p['goal']}  ", f"**Entry point:** {p['entry_point']}  ",

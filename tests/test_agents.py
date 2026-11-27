@@ -73,7 +73,7 @@ def test_agent_loop_stops_at_token_budget():
          "usage": {"input_tokens": 900, "output_tokens": 200}},
         {"stop_reason": "end_turn", "content": [{"type": "text", "text": "never reached"}]},
     ])
-    log = CostLog(budget_tokens=1000)
+    log = CostLog(budget_tokens=3000)
     res = run_agent(client, router.pick(Task.PARSE), "sys", "u", [_echo_tool([])], task="t", cost_log=log)
     assert res.stop_reason == "budget" and len(client.calls) == 1 and log.used_tokens == 1100
 
@@ -89,7 +89,7 @@ def test_budget_wrap_up_hands_in_result():
             {"type": "tool_use", "id": "s", "name": "submit_result", "input": {"paths": ["partial"]}}]},
     ])
     client.supports_structured_output = False
-    log = CostLog(budget_tokens=1000)
+    log = CostLog(budget_tokens=3000)
     res = run_agent(client, router.pick(Task.PARSE), "sys", "u", [_echo_tool([])], task="t",
                     output_schema=schema, cost_log=log)
     assert res.output == {"paths": ["partial"]} and res.stop_reason == "submitted"
@@ -102,3 +102,21 @@ def test_agent_loop_refusal():
     client = MockClient([{"stop_reason": "refusal", "content": []}])
     res = run_agent(client, router.pick(Task.REVIEW_CODE), "sys", "u", [], task="review")
     assert res.refused and res.output is None
+
+
+def test_agent_budget_keeps_room_for_wrap_up():
+    schema = {"type": "object", "properties": {"ok": {"type": "boolean"}}, "required": ["ok"],
+              "additionalProperties": False}
+    client = MockClient([
+        {"stop_reason": "tool_use", "content": [
+            {"type": "tool_use", "id": "t", "name": "get_technique", "input": {"technique_id": "T1"}}],
+         "usage": {"input_tokens": 4000, "output_tokens": 100}},
+        {"stop_reason": "tool_use", "content": [
+            {"type": "tool_use", "id": "s", "name": "submit_result", "input": {"ok": True}}]},
+    ])
+    client.supports_structured_output = False
+    res = run_agent(client, router.pick(Task.PARSE), "sys", "u", [_echo_tool([])], task="t",
+                    output_schema=schema, agent_budget=12000)
+    # after one 4.1k call the next estimate is 6.5k; two of those don't fit in 12k, so it wraps up
+    assert res.output == {"ok": True} and len(client.calls) == 2
+    assert [t["name"] for t in client.calls[1]["tools"]] == ["submit_result"]

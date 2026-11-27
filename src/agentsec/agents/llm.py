@@ -116,7 +116,7 @@ def _block_to_param(b: Any) -> dict:
 def run_agent(client: LLMClient, choice: ModelChoice, system: str, user: str, tools: list[Tool],
               *, task: str, output_schema: dict | None = None, max_turns: int = 20,
               cost_log: CostLog | None = None, max_tokens: int = 16000,
-              on_event: Callable[[str], None] | None = None) -> AgentResult:
+              on_event: Callable[[str], None] | None = None, agent_budget: int | None = None) -> AgentResult:
     """Manual tool-use loop. Returns parsed JSON when `output_schema` is given.
 
     Providers without structured output (e.g. Bedrock Converse) get a `submit_result` tool whose input
@@ -138,13 +138,20 @@ def run_agent(client: LLMClient, choice: ModelChoice, system: str, user: str, to
     if output_schema and not use_submit:
         output_config["format"] = {"type": "json_schema", "schema": output_schema}
     wrapping_up = False
+    spent = 0  # tokens this agent has used
+    last_in = 0
     for turn in range(1, max_turns + 1):
-        if cost_log is not None and cost_log.exhausted:
+        # Estimate the next call before making it: history grows, so input ≈ last input + new tool results.
+        est = (last_in or len(json.dumps(messages, default=str)) // 3) + 2500
+        over_own = agent_budget is not None and spent + 2 * est > agent_budget  # keep room for the wrap-up call
+        over_run = cost_log is not None and (cost_log.exhausted or (
+            cost_log.budget_tokens is not None and cost_log.used_tokens + est > cost_log.budget_tokens))
+        if over_own or over_run:
             # Graceful stop: one last call where the agent may only hand in what it has, so the budget
             # never turns finished work into nothing. That one call may go slightly over the budget.
             if wrapping_up or not output_schema:
                 if on_event:
-                    on_event(f"{task} stopped: token budget of {cost_log.budget_tokens:,} reached")
+                    on_event(f"{task} stopped: token budget reached ({spent:,} tokens used by this agent)")
                 return AgentResult(None, "budget", turn - 1, choice.model, transcript=messages)
             wrapping_up = True
             note = ("TOKEN BUDGET REACHED. Stop investigating. Submit your result now, including only what you "
@@ -165,6 +172,8 @@ def run_agent(client: LLMClient, choice: ModelChoice, system: str, user: str, to
         if active_tools:
             params["tools"] = [t.spec() for t in active_tools]
         resp = client.create(**params)
+        last_in = getattr(resp.usage, "input_tokens", 0)
+        spent += last_in + getattr(resp.usage, "output_tokens", 0)
         if cost_log is not None:
             cost_log.add(task, getattr(resp, "model", choice.model), resp.usage)
         if on_event:

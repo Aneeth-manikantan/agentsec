@@ -11,6 +11,7 @@ import json
 import re
 import shutil
 import tempfile
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
@@ -28,8 +29,19 @@ from agentsec.iac.terraform import load_inventory
 _EVENT_SINK = None
 
 
+_LOCAL = threading.local()  # per-thread token allowance for the agent running in that thread
+
+
 def run_agent(*args, **kwargs):
-    return _run_agent(*args, on_event=_EVENT_SINK, **kwargs)
+    return _run_agent(*args, on_event=_EVENT_SINK, agent_budget=getattr(_LOCAL, "budget", None), **kwargs)
+
+
+def _with_budget(budget: int | None, fn, *args, **kwargs):
+    _LOCAL.budget = budget
+    try:
+        return fn(*args, **kwargs)
+    finally:
+        _LOCAL.budget = None
 
 
 FRAME = ("You are part of an authorised security review of a Terraform repository owned by the requester. "
@@ -203,7 +215,7 @@ def repo_diff(original: Path, work: Path) -> list[str]:
 def _req_level(requirement_id: str) -> str:
     """Prowler numbers PCI DSS testing items one level below the requirement (1.2.5.6 → 1.2.5)."""
     parts = requirement_id.split(".")
-    return ".".join(parts[:3]) if len(parts) > 3 and parts[0].isdigit() else requirement_id
+    return ".".join(parts[:3]) if len(parts) > 3 else requirement_id  # also A1.1.3.17 → A1.1.3
 
 
 def step_compliance(step: dict, findings_by_resource: dict[str, set[str]], mapper) -> dict:
@@ -293,6 +305,12 @@ def fix_path(client, path: dict, root: Path, kg, findings, cost, tiers=None, max
 
 # Share of the token budget each phase may use, cumulatively. Attackers cannot starve the later phases.
 PHASE_SHARE = {"attack": 0.45, "skeptic": 0.70, "fix": 1.0}
+PHASE_PART = {"attack": 0.45, "skeptic": 0.25, "fix": 0.30}
+
+
+def _share(token_budget: int | None, phase: str, agents: int) -> int | None:
+    """Token allowance for one agent in a phase."""
+    return int(token_budget * PHASE_PART[phase] / max(1, agents)) if token_budget else None
 
 
 def run_team(client, root: Path, kg, out_dir: Path, tiers=None, max_fix: int = 4, workers: int = 3, log_fn=print,
@@ -316,7 +334,9 @@ def run_team(client, root: Path, kg, out_dir: Path, tiers=None, max_fix: int = 4
     phase("attack")
     log_fn(f"Spawning {len(ATTACKER_FOCUS)} attacker agents in parallel: {', '.join(ATTACKER_FOCUS)}")
     with ThreadPoolExecutor(workers) as pool:
-        futures = {f: pool.submit(attacker, client, f, inventory, findings, tools, cost, tiers) for f in ATTACKER_FOCUS}
+        each = _share(token_budget, "attack", len(ATTACKER_FOCUS))
+        futures = {f: pool.submit(_with_budget, each, attacker, client, f, inventory, findings, tools, cost, tiers)
+                   for f in ATTACKER_FOCUS}
         paths = [p for f, fut in futures.items() for p in fut.result()]
     for i, p in enumerate(paths, 1):
         p["id"] = f"AP-{i:02d}"
@@ -324,7 +344,8 @@ def run_team(client, root: Path, kg, out_dir: Path, tiers=None, max_fix: int = 4
     phase("skeptic")
 
     with ThreadPoolExecutor(workers) as pool:
-        verdicts = list(pool.map(lambda p: skeptic(client, p, tools, cost, tiers), paths))
+        each = _share(token_budget, "skeptic", len(paths))
+        verdicts = list(pool.map(lambda p: _with_budget(each, skeptic, client, p, tools, cost, tiers), paths))
     for p, v in zip(paths, verdicts, strict=True):
         p["skeptic"] = v
     confirmed = sorted([p for p in paths if p["skeptic"].get("verdict") == "confirmed"],
@@ -338,7 +359,10 @@ def run_team(client, root: Path, kg, out_dir: Path, tiers=None, max_fix: int = 4
     mapper = ComplianceMapper(kg)
 
     def fix_one(p: dict) -> dict:
-        return fix_path(client, p, root, kg, findings, cost, tiers, max_rounds=max_rounds, log_fn=log_fn)
+        # each defender or re-attack call may use half of the path's share; the phase cap ends further rounds
+        each = _share(token_budget, "fix", 2 * max(1, len(to_fix)))
+        return _with_budget(each, fix_path, client, p, root, kg, findings, cost, tiers, max_rounds=max_rounds,
+                            log_fn=log_fn)
 
     with ThreadPoolExecutor(workers) as pool:
         for p, result in zip(to_fix, pool.map(fix_one, to_fix), strict=True):
