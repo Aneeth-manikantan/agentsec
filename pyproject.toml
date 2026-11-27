@@ -32,7 +32,7 @@ testpaths = ["tests"]
 markers = ["network: needs internet access", "kg: needs the built knowledge database"]
 
 [tool.ruff]
-line-length = 110
+line-length = 125
 target-version = "py312"
 
 [tool.ruff.lint]
