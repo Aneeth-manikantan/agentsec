@@ -34,5 +34,6 @@ def test_ground_truth_resources_exist():
     from agentsec.iac.terraform import load_inventory
 
     for name, truth in gt["scenarios"].items():
-        addresses = {r.checkov_address for r in load_inventory(root / name / "terraform")}
+        target = ROOT / truth["path"] if truth.get("path") else root / name / "terraform"
+        addresses = {r.checkov_address for r in load_inventory(target)}
         assert set(truth["key_resources"]) <= addresses, (name, set(truth["key_resources"]) - addresses)

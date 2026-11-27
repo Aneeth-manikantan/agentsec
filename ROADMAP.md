@@ -41,6 +41,8 @@ Milestones M0–M4 are built, and a first cut of the agent team runs end to end 
 | 28 Nov | Sceptic context: cited blocks in full, linked resources (attachments, provisioners) and loaded files (`file()`, `file://`) for sceptics and re-attacks | Done (`iac/context.py`). Not yet re-evaluated |
 | 28 Nov | Chaining: confirmed paths one reference apart are grouped; a chainer agent joins them into one route, a sceptic checks it, and confirmed chains are fixed first | Done. Not yet re-evaluated |
 
+| 28 Nov | **C** Dependencies in the agent team: workloads linked to their code (`data.archive_file` → Lambda), dependency scan before the attack, a 4th "application" attacker when reachable flaws exist, defenders upgrade the pinned version (patch) or isolate in Terraform, deterministic re-check of the pin, PCI DSS 6.3.1 / 6.3.3 / 6.4.1 and DORA Art. 9 evidence (draft), report section with flagged dates | Done. Unit-tested (65 tests); new `testbeds/finapp` + 6th eval scenario. Not yet run live |
+
 **What the baseline says to fix next:**
 1. ~~**Sceptic context:**~~ (done) give sceptics the resources linked to the cited ones (attachments, `file()` JSON, provisioners), not just the cited lines. That alone caused the rollback miss: 6 correct paths across the eval were wrongly rejected.
 2. ~~**Cross-identity chaining:**~~ (done) attackers find the pieces (leaked keys, then what those keys can do) but don't join them into one path. Add a "chain" step that merges confirmed paths sharing a credential or resource.

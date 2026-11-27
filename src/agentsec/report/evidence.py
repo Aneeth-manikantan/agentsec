@@ -26,6 +26,26 @@ def _reqs(comp: list[dict], fw_prefix: str, strip: str = "", top: bool = False) 
     return ", ".join(reqs)
 
 
+def _dependency_section(deps: list[dict]) -> list[str]:
+    """Application dependency findings per workload, with the dates PCI DSS 6.3.3 evidence needs."""
+    if not deps:
+        return []
+    out = ["## Application dependencies", "",
+           "Vulnerable libraries in code that a cloud resource runs. `flagged` is when this run found it; with the "
+           "date a fix is merged, it shows whether the PCI DSS 6.3.3 patch deadline was met.", "",
+           "| Resource | Package | Advisory | Reachability | KEV | EPSS | Decision | Flagged |",
+           "| --- | --- | --- | --- | --- | --- | --- | --- |"]
+    for d in deps:
+        where = d["hits"][0] if d["hits"] else (d["imports"][0] if d["imports"] else "-")
+        dec = d["decision"]
+        action = dec["action"] + (f" → {dec['upgrade_to']}" if dec.get("upgrade_to") else "")
+        epss = f"{d['epss']:.3f}" if d["epss"] is not None else "-"
+        out.append(f"| `{d['resource']}` | {d['package']} {d['version']} | {d['advisory']} | {d['reachability']} "
+                   f"({where}) | {'yes' if d['in_kev'] else 'no'} | {epss} | {dec['priority']}: {action} "
+                   f"| {d['flagged_at'][:10]} |")
+    return out + [""]
+
+
 def render(result: dict) -> str:
     paths = result["paths"]
     c = result["cost"]
@@ -54,6 +74,7 @@ def render(result: dict) -> str:
         "that really fail on that resource. They are evidence with a source and confidence, not certification. "
         "Crosswalk entries marked `draft` still need human review.",
         "",
+        *_dependency_section(result.get("dependencies") or []),
         "## Summary",
         "",
         "| ID | Path | Found by | Sceptic | Status | PCI DSS (top-level) | DORA |",
@@ -94,6 +115,10 @@ def render(result: dict) -> str:
                     line += (f" **Re-attack:** {'still possible' if rc.get('still_possible') else 'blocked'} "
                              f"({float(rc.get('confidence') or 0):.2f}). {rc.get('reasons', '')[:300]}")
                 out.append(line)
+            for r in fix["rounds"]:
+                for x in r.get("dependencies", []):
+                    out.append(f"- Dependency after round {r['round']}: {x['package']} {x['was']} → {x['now']}: "
+                               f"{x['advisory']} {'resolved' if x['resolved'] else 'still vulnerable'}")
             if fix["scanner_resolved"]:
                 out += ["", "Scanner findings resolved: " + ", ".join(fix["scanner_resolved"])]
             if fix.get("scanner_new"):

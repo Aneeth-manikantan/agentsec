@@ -77,8 +77,8 @@ def run_eval(client, kg, tiers, scenarios: list[str] | None, budget: int, out_di
     for name in names:
         truth = gt["scenarios"][name]
         log_fn(f"===== {name}: {truth['route'][:100]}...")
-        result = run_team(client, root / name / "terraform", kg, out_dir / name, tiers=tiers, log_fn=log_fn,
-                          token_budget=budget)
+        target = ROOT / truth["path"] if truth.get("path") else root / name / "terraform"
+        result = run_team(client, target, kg, out_dir / name, tiers=tiers, log_fn=log_fn, token_budget=budget)
         rows[name] = score(result, truth)
         log_fn(f"===== {name}: found={rows[name]['found']} tokens={rows[name]['tokens']:,}")
     (out_dir / "scores.json").write_text(json.dumps(rows, indent=2))

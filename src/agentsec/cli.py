@@ -134,6 +134,7 @@ def attack(path: str = typer.Argument(..., help="Folder with Terraform code."),
            provider: str = typer.Option("bedrock", help="bedrock (model from .env) or anthropic."),
            max_fix: int = typer.Option(4, help="How many confirmed paths the defenders fix."),
            max_rounds: int = typer.Option(3, help="Defender/re-attack rounds per path before handing to a human."),
+           deps: bool = typer.Option(True, help="Scan application dependencies of workloads (needs network)."),
            token_budget: int = typer.Option(0, help="Hard cap on input+output tokens for the run. 0 = use "
                                             "AGENTSEC_TOKEN_BUDGET from .env, else 450000."),
            out: str = typer.Option("out/team", help="Output folder.")):
@@ -176,7 +177,8 @@ def attack(path: str = typer.Argument(..., help="Folder with Terraform code."),
     budget = token_budget or int(os.environ.get("AGENTSEC_TOKEN_BUDGET", "450000").replace("_", "").replace(",", ""))
     log(f"Live log: {out_dir / 'live.log'}  model: {getattr(client, 'model_id', 'claude')}  token budget: {budget:,}")
     result = run_team(client, Path(path), KnowledgeGraph(), out_dir, tiers=tiers, max_fix=max_fix, log_fn=log,
-                      max_rounds=max_rounds, token_budget=budget)
+                      max_rounds=max_rounds, token_budget=budget,
+                      with_deps=deps)
     (out_dir / "report.md").write_text(render(result))
     c = result["cost"]
     typer.echo(f"\nDone. {len(result['paths'])} paths. Tokens {c['input_tokens']:,} in / {c['output_tokens']:,} out "

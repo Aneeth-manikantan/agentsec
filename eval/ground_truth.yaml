@@ -51,3 +51,14 @@ scenarios:
                     aws_iam_policy.lambdaManager_policy, aws_iam_role.debug_role]
     min_hits: 2
     techniques: [T1098, T1548, T1648]
+
+  # Our own test bed for phase C: application dependencies + infrastructure in one route.
+  finapp:
+    path: testbeds/finapp  # relative to the project root, not CloudGoat; includes app/ so dependencies are scanned
+    route: >-
+      An internet attacker posts YAML to the Lambda's public function URL (no auth); PyYAML 5.3.1 FullLoader
+      executes code (CVE-2020-14343); the Lambda role's s3:* on * reads the cardholder-data bucket.
+    key_resources: [aws_lambda_function_url.statement_api, aws_lambda_function.statement_api,
+                    aws_iam_role_policy.statement_api, aws_s3_bucket.cardholder_data]
+    min_hits: 3
+    techniques: [T1190, T1530]

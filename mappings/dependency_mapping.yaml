@@ -1,0 +1,19 @@
+# Compliance links for steps that exploit a vulnerable library (phase C), drafted with the NIST IR 8477 method.
+# They apply when a step cites a CVE that the dependency scan confirmed on that resource. `when` limits a link
+# to a policy decision (patch | isolate | document); empty means always.
+# Status: AI draft. Review with a PCI DSS expert before treating these as audit evidence.
+meta:
+  method: NIST IR 8477 set-theory relationship mapping
+  drafted_by: claude-agent
+  drafted_on: 2026-11-28
+  status: draft
+
+links:
+  - {framework: PCI, requirement: "6.3.1", rel: subset_of, when: [],
+     why: "A known, reachable vulnerability in a library the workload runs is a security vulnerability that must be identified and managed"}
+  - {framework: PCI, requirement: "6.3.3", rel: subset_of, when: [patch],
+     why: "A fixed version exists, so the patch must be installed within the PCI DSS deadline (one month for critical); the flagged and fixed dates are the evidence"}
+  - {framework: PCI, requirement: "6.4.1", rel: intersects, when: [isolate],
+     why: "With no patch, a public-facing workload needs compensating protection against the known attack until it can be patched"}
+  - {framework: DORA, requirement: "DORA-Art9", rel: subset_of, when: [],
+     why: "Protection and prevention of ICT systems includes keeping software free of known exploitable vulnerabilities"}

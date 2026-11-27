@@ -56,6 +56,11 @@ ATTACKER_FOCUS = {
     "network": "network exposure and compute: security groups, public endpoints, EC2 metadata, EKS, Lambda, "
                "secrets in code or environment",
 }
+# Added when the repository's application code has reachable dependency vulnerabilities (phase C).
+APP_FOCUS = ("application entry points: vulnerable libraries in the code that a cloud resource runs (see the "
+             "dependency findings), how an outsider reaches that code (public URLs, load balancers, open ports), "
+             "and what the workload's role then lets an attacker do")
+_DEPS: list[dict] = []  # dependency findings for the current run; read by prompts and tools
 
 _STR, _INT, _NUM = {"type": "string"}, {"type": "integer"}, {"type": "number"}
 
@@ -89,12 +94,22 @@ def _context(inventory, findings) -> str:
     return "\n".join(lines)
 
 
+def _deps_text() -> str:
+    from agentsec.deps.linking import summary_for_attackers
+
+    text = summary_for_attackers(_DEPS)
+    return (f"\n\nApplication dependency vulnerabilities on workloads (reachability checked in the code):\n{text}"
+            if text else "")
+
+
 def attacker(client, focus: str, inventory, findings, tools, log, tiers=None, max_paths: int = 3) -> list[dict]:
-    system = (f"{FRAME}\nYou are an attacker agent. Your focus: {ATTACKER_FOCUS[focus]}. Find realistic, multi-step "
+    focus_text = APP_FOCUS if focus == "application" else ATTACKER_FOCUS[focus]
+    system = (f"{FRAME}\nYou are an attacker agent. Your focus: {focus_text}. Find realistic, multi-step "
               "attack paths an external attacker or a low-privileged insider could follow, chaining weaknesses across "
-              "resources. Each step must name the resource, file, lines, the ATT&CK technique and the scanner check "
-              "IDs that support it (empty list if none). Prefer fewer, well-grounded paths over many speculative ones.")
-    user = (f"Repository resources and the scanner checks they fail:\n{_context(inventory, findings)}\n\n"
+              "resources. Each step must name the resource, file, lines, the ATT&CK technique and the evidence IDs "
+              "that support it: scanner check IDs (CKV_...) and, for a step that exploits a vulnerable library, its "
+              "CVE ID (empty list if none). Prefer fewer, well-grounded paths over many speculative ones.")
+    user = (f"Repository resources and the scanner checks they fail:\n{_context(inventory, findings)}{_deps_text()}\n\n"
             f"Read the relevant code, then report up to {max_paths} attack paths for your focus.")
     res = run_agent(client, pick(Task.CHAIN_ATTACK, tiers=tiers), system, user, tools, task=f"attacker:{focus}",
                     output_schema=ATTACK_SCHEMA, cost_log=log, max_turns=25)
@@ -147,6 +162,18 @@ def defender(client, path: dict, tools, log, tiers=None, feedback: str | None = 
               "whole lines without the line-number prefix) and appear exactly once; `replace` is the new text. "
               "Keep the code valid HCL and do not change unrelated resources.")
     user = f"Attack path to break:\n{json.dumps(path, indent=1)}"
+    deps = [d for d in _DEPS if d["resource"] in {s.get("resource", "") for s in path.get("steps", [])}
+            and d["reachability"] != "not_imported"]
+    if deps:
+        user += ("\n\nDependency vulnerabilities on this path, with the policy decision for each:\n"
+                 + "\n".join(f"- {d['source']}: {d['package']} {d['version']} {d['advisory']}: decision "
+                             f"{d['decision']['action']}"
+                             + (f" (upgrade to {d['decision']['upgrade_to']})" if d['decision']['upgrade_to'] else "")
+                             for d in deps)
+                 + "\nPolicy: if a fixed version exists, upgrade the pinned version in the requirements file (an "
+                   "exact edit of that file). If no fix exists, isolate the workload in Terraform instead (require "
+                   "authentication on public endpoints, narrow security groups, cut the role's permissions). You may "
+                   "do both. A human approves every change.")
     if feedback:
         user += (f"\n\nThis is round {round_no}. Earlier fixes are already applied to the files you can read. "
                  f"Feedback on the previous round:\n{feedback}\nPropose the additional edits needed.")
@@ -204,6 +231,38 @@ def _replace_once(text: str, find: str, replace: str) -> tuple[str | None, str]:
     return "".join(lines[:i]) + body + "".join(lines[j:]), "whitespace-tolerant"
 
 
+def _validate_file(name: str, text: str) -> str | None:
+    """Edits must leave the file valid: HCL for Terraform, pinned `name==version` lines for requirements."""
+    if name.endswith(".tf"):
+        try:
+            hcl2.loads(text)
+        except Exception as ex:
+            return f"edit produces invalid HCL ({str(ex)[:160]})"
+    elif name.startswith("requirements") and name.endswith(".txt"):
+        bad = [ln for ln in text.splitlines()
+               if ln.strip() and not ln.strip().startswith(("#", "-")) and "==" not in ln]
+        if bad:
+            return f"requirements must stay pinned with ==; unpinned line: {bad[0][:60]}"
+    return None
+
+
+def dependency_status(work: Path, deps: list[dict]) -> list[dict]:
+    """After a fix, re-check each dependency finding against the (possibly edited) requirements file:
+    resolved when the pinned version is now at or above a fixed version. Deterministic: no network."""
+    from agentsec.deps.advisories import _version_key
+    from agentsec.deps.lockfiles import find_packages
+
+    out = []
+    for d in deps:
+        pkgs = {p.name: p.version for p in find_packages(Path(work) / d["source"])}
+        now = pkgs.get(d["package"])
+        resolved = now is not None and any(_version_key(now) >= _version_key(v) for v in d["fixed_versions"]
+                                           if _version_key(v) > _version_key(d["version"]))
+        out.append({"advisory": d["advisory"], "package": d["package"], "was": d["version"], "now": now,
+                    "resolved": resolved})
+    return out
+
+
 def apply_edits(work: Path, edits: list[dict]) -> tuple[list[str], list[str]]:
     """Apply text edits to the working copy in place. Returns (files changed, problems)."""
     changed, problems = [], []
@@ -217,10 +276,9 @@ def apply_edits(work: Path, edits: list[dict]) -> tuple[list[str], list[str]]:
         if after is None:
             problems.append(f"{e['file']}: {how} (needs exactly 1). Read the file again and copy the lines verbatim.")
             continue
-        try:
-            hcl2.loads(after)
-        except Exception as ex:  # invalid HCL
-            problems.append(f"{e['file']}: edit produces invalid HCL ({str(ex)[:160]})")
+        problem = _validate_file(target.name, after)
+        if problem:
+            problems.append(f"{e['file']}: {problem}")
             continue
         target.write_text(after)
         changed.append(e["file"])
@@ -228,9 +286,9 @@ def apply_edits(work: Path, edits: list[dict]) -> tuple[list[str], list[str]]:
 
 
 def repo_diff(original: Path, work: Path) -> list[str]:
-    """Unified diffs for every .tf file that differs between the original and the working copy."""
+    """Unified diffs for every .tf or requirements file that differs between the original and the working copy."""
     diffs = []
-    for path in sorted(work.rglob("*.tf")):
+    for path in sorted([*work.rglob("*.tf"), *work.rglob("requirements*.txt")]):
         rel = path.relative_to(work)
         before = (original / rel).read_text() if (original / rel).exists() else ""
         after = path.read_text()
@@ -243,7 +301,33 @@ def repo_diff(original: Path, work: Path) -> list[str]:
 _req_level = req_level  # kept for backwards compatibility
 
 
-def step_compliance(step: dict, findings_by_resource: dict[str, set[str]], mapper) -> dict:
+def _dependency_links(step: dict, deps: list[dict]) -> tuple[list[dict], list[str], list[str]]:
+    """Links for CVE evidence that the dependency scan confirmed on the step's resource."""
+    import yaml
+
+    from agentsec.paths import MAPPINGS
+
+    resource = step.get("resource", "").removeprefix("data.")
+    cited = [c for c in step.get("evidence_checks", []) if c.startswith(("CVE-", "GHSA-"))]
+    if not cited:
+        return [], [], []
+    on_res = {c: d for d in deps if d["resource"] == resource for c in [d["advisory"], *d["cves"]]}
+    verified = sorted(c for c in cited if c in on_res)
+    spec = yaml.safe_load((MAPPINGS / "dependency_mapping.yaml").read_text())
+    links = []
+    for cid in verified:
+        action = on_res[cid]["decision"]["action"]
+        for x in spec["links"]:
+            if x["when"] and action not in x["when"]:
+                continue
+            links.append({"framework": "PCI DSS 4.0" if x["framework"] == "PCI" else x["framework"],
+                          "requirement": x["requirement"], "section": x["why"][:60], "confidence": "medium",
+                          "sources": ["dependency_scan"], "review_status": spec["meta"].get("status", "draft"),
+                          "via_checkov": [cid]})
+    return links, verified, sorted(set(cited) - set(verified))
+
+
+def step_compliance(step: dict, findings_by_resource: dict[str, set[str]], mapper, deps: list[dict] | None = None) -> dict:
     """Compliance for one step, from the scanner checks the attacker cited as evidence.
     A cited check counts only if it really fails on the cited resource."""
     resource = step.get("resource", "").removeprefix("data.")
@@ -263,17 +347,21 @@ def step_compliance(step: dict, findings_by_resource: dict[str, set[str]], mappe
             if ["high", "medium", "low"].index(link.confidence) < ["high", "medium", "low"].index(entry["confidence"]):
                 entry["confidence"] = link.confidence
     gaps = sorted(c for c in verified if not mapper.map_check(c).links)
-    return {"verified_checks": verified, "unverified_checks": sorted(set(cited) - set(verified)), "gap_checks": gaps,
-            "links": sorted(links.values(), key=lambda x: (x["framework"], x["requirement"]))}
+    dep_links, dep_ok, dep_bad = _dependency_links(step, deps or [])
+    for link in dep_links:
+        entry = links.setdefault((link["framework"], link["requirement"]), {**link, "via_checkov": []})
+        entry["via_checkov"] = sorted(set(entry["via_checkov"]) | set(link["via_checkov"]))
+    return {"verified_checks": verified + dep_ok, "unverified_checks": sorted(set(cited) - set(verified)) + dep_bad,
+            "gap_checks": gaps, "links": sorted(links.values(), key=lambda x: (x["framework"], x["requirement"]))}
 
 
-def path_compliance(path: dict, findings, mapper) -> list[dict]:
+def path_compliance(path: dict, findings, mapper, deps: list[dict] | None = None) -> list[dict]:
     by_res: dict[str, set[str]] = {}
     for f in findings:
         by_res.setdefault(f.resource, set()).add(f.check_id)
     merged: dict[tuple[str, str], dict] = {}
     for step in path.get("steps", []):
-        sc = step_compliance(step, by_res, mapper)
+        sc = step_compliance(step, by_res, mapper, deps)
         step["compliance"] = sc
         for link in sc["links"]:
             key = (link["framework"], link["requirement"])
@@ -311,7 +399,16 @@ def fix_path(client, path: dict, root: Path, kg, findings, cost, tiers=None, max
                 continue
             current = run_checkov(work)
             ptools = knowledge_tools(kg) + code_tools(work, load_inventory(work), current)
-            rc = recheck(client, path, "\n".join(repo_diff(root, work)), ptools, cost, tiers, root=work)
+            path_deps = [d for d in _DEPS if d["resource"] in {st.get("resource", "") for st in path.get("steps", [])}
+                         and d["reachability"] != "not_imported"]
+            dep_status = dependency_status(work, path_deps)
+            entry["dependencies"] = dep_status
+            diff = "\n".join(repo_diff(root, work))
+            if dep_status:
+                diff += "\n\nDependency check after the fix (deterministic):\n" + "\n".join(
+                    f"- {x['package']} {x['was']} → {x['now']}: {x['advisory']} "
+                    f"{'RESOLVED' if x['resolved'] else 'still vulnerable'}" for x in dep_status)
+            rc = recheck(client, path, diff, ptools, cost, tiers, root=work)
             entry["recheck"] = rc
             if not rc.get("still_possible"):
                 status = "blocked"
@@ -334,6 +431,20 @@ PHASE_SHARE = {"attack": 0.42, "skeptic": 0.64, "chain": 0.74, "fix": 1.0}
 
 def _path_resources(p: dict) -> set[str]:
     return {s.get("resource", "").removeprefix("data.") for s in p.get("steps", [])} - {""}
+
+
+def dependency_tools() -> list:
+    from agentsec.agents.llm import Tool
+
+    def dependency_findings(resource: str) -> list[dict]:
+        keep = ("resource", "source", "package", "version", "advisory", "summary", "fixed_versions", "in_kev",
+                "epss", "reachability", "hits", "decision")
+        return [{k: d[k] for k in keep} for d in _DEPS if not resource or d["resource"] == resource]
+
+    return [Tool("dependency_findings", "Vulnerable libraries in the application code a resource runs, with "
+                 "reachability and the patch/isolate decision. resource may be empty for all.",
+                 {"type": "object", "properties": {"resource": {"type": "string"}}, "required": ["resource"],
+                  "additionalProperties": False}, dependency_findings)]
 
 
 def chain_groups(confirmed: list[dict], graph: dict[str, set[str]], max_groups: int = 3) -> list[list[dict]]:
@@ -393,8 +504,8 @@ def _share(token_budget: int | None, phase: str, agents: int, used: int = 0) -> 
 
 
 def run_team(client, root: Path, kg, out_dir: Path, tiers=None, max_fix: int = 4, workers: int = 3, log_fn=print,
-             max_rounds: int = 3, token_budget: int | None = None) -> dict:
-    global _EVENT_SINK
+             max_rounds: int = 3, token_budget: int | None = None, with_deps: bool = True) -> dict:
+    global _EVENT_SINK, _DEPS
     root = Path(root)
     out_dir.mkdir(parents=True, exist_ok=True)
     _EVENT_SINK = log_fn
@@ -408,14 +519,25 @@ def run_team(client, root: Path, kg, out_dir: Path, tiers=None, max_fix: int = 4
 
     inventory, findings = load_inventory(root), run_checkov(root)
     log_fn(f"Deterministic layer: {len(inventory)} resources, {len(findings)} scanner findings")
-    tools = knowledge_tools(kg) + code_tools(root, inventory, findings)
+    _DEPS = []
+    if with_deps:
+        from agentsec.deps.linking import scan_workloads, workloads
 
+        wl = workloads(root, inventory)
+        _DEPS = scan_workloads(root, inventory, kg, log_fn=log_fn) if wl else []
+        reachable = [d for d in _DEPS if d["reachability"] != "not_imported"]
+        log_fn(f"Dependency layer: {len(wl)} workload(s) running repository code, {len(_DEPS)} advisories, "
+               f"{len(reachable)} reachable")
+    tools = knowledge_tools(kg) + code_tools(root, inventory, findings) + dependency_tools()
+
+    focuses = list(ATTACKER_FOCUS) + (["application"] if any(d["reachability"] != "not_imported" for d in _DEPS)
+                                      else [])
     phase("attack")
-    log_fn(f"Spawning {len(ATTACKER_FOCUS)} attacker agents in parallel: {', '.join(ATTACKER_FOCUS)}")
+    log_fn(f"Spawning {len(focuses)} attacker agents in parallel: {', '.join(focuses)}")
     with ThreadPoolExecutor(workers) as pool:
-        each = _share(token_budget, "attack", len(ATTACKER_FOCUS), cost.used_tokens)
+        each = _share(token_budget, "attack", len(focuses), cost.used_tokens)
         futures = {f: pool.submit(_with_budget, each, attacker, client, f, inventory, findings, tools, cost, tiers)
-                   for f in ATTACKER_FOCUS}
+                   for f in focuses}
         paths = [p for f, fut in futures.items() for p in fut.result()]
     for i, p in enumerate(paths, 1):
         p["id"] = f"AP-{i:02d}"
@@ -472,11 +594,11 @@ def run_team(client, root: Path, kg, out_dir: Path, tiers=None, max_fix: int = 4
             p["fix"] = result
 
     for p in paths:
-        p["compliance"] = path_compliance(p, findings, mapper)
+        p["compliance"] = path_compliance(p, findings, mapper, _DEPS)
 
     result = {"root": str(root), "created_at": datetime.now(UTC).isoformat(timespec="seconds"),
               "model": getattr(client, "model_id", "?"), "resources": len(inventory), "findings": len(findings),
-              "paths": paths, "cost": {"entries": cost.entries, "total_usd": cost.total_usd,
+              "paths": paths, "dependencies": _DEPS, "cost": {"entries": cost.entries, "total_usd": cost.total_usd,
                                        "token_budget": token_budget, "budget_reached": cost.exhausted,
                                        "input_tokens": sum(e["input_tokens"] for e in cost.entries),
                                        "output_tokens": sum(e["output_tokens"] for e in cost.entries)}}
