@@ -78,6 +78,26 @@ def test_agent_loop_stops_at_token_budget():
     assert res.stop_reason == "budget" and len(client.calls) == 1 and log.used_tokens == 1100
 
 
+def test_budget_wrap_up_hands_in_result():
+    schema = {"type": "object", "properties": {"paths": {"type": "array"}}, "required": ["paths"],
+              "additionalProperties": False}
+    client = MockClient([
+        {"stop_reason": "tool_use", "content": [
+            {"type": "tool_use", "id": "t", "name": "get_technique", "input": {"technique_id": "T1"}}],
+         "usage": {"input_tokens": 900, "output_tokens": 200}},
+        {"stop_reason": "tool_use", "content": [
+            {"type": "tool_use", "id": "s", "name": "submit_result", "input": {"paths": ["partial"]}}]},
+    ])
+    client.supports_structured_output = False
+    log = CostLog(budget_tokens=1000)
+    res = run_agent(client, router.pick(Task.PARSE), "sys", "u", [_echo_tool([])], task="t",
+                    output_schema=schema, cost_log=log)
+    assert res.output == {"paths": ["partial"]} and res.stop_reason == "submitted"
+    final_call = client.calls[1]
+    assert [t["name"] for t in final_call["tools"]] == ["submit_result"]
+    assert "TOKEN BUDGET REACHED" in json.dumps(final_call["messages"])  # (the list is shared, so search it)
+
+
 def test_agent_loop_refusal():
     client = MockClient([{"stop_reason": "refusal", "content": []}])
     res = run_agent(client, router.pick(Task.REVIEW_CODE), "sys", "u", [], task="review")

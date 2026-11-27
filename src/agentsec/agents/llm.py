@@ -137,15 +137,33 @@ def run_agent(client: LLMClient, choice: ModelChoice, system: str, user: str, to
     output_config: dict[str, Any] = {"effort": choice.effort}
     if output_schema and not use_submit:
         output_config["format"] = {"type": "json_schema", "schema": output_schema}
+    wrapping_up = False
     for turn in range(1, max_turns + 1):
         if cost_log is not None and cost_log.exhausted:
+            # Graceful stop: one last call where the agent may only hand in what it has, so the budget
+            # never turns finished work into nothing. That one call may go slightly over the budget.
+            if wrapping_up or not output_schema:
+                if on_event:
+                    on_event(f"{task} stopped: token budget of {cost_log.budget_tokens:,} reached")
+                return AgentResult(None, "budget", turn - 1, choice.model, transcript=messages)
+            wrapping_up = True
+            note = ("TOKEN BUDGET REACHED. Stop investigating. Submit your result now, including only what you "
+                    "have already verified" + (" by calling `submit_result`." if use_submit else "."))
+            last = messages[-1]
+            if last["role"] == "user" and isinstance(last["content"], list):
+                last["content"] = [*last["content"], {"type": "text", "text": note}]
+            elif last["role"] == "user":
+                last["content"] = f"{last['content']}\n\n{note}"
+            else:
+                messages.append({"role": "user", "content": note})
             if on_event:
-                on_event(f"{task} stopped: token budget of {cost_log.budget_tokens:,} reached")
-            return AgentResult(None, "budget", turn - 1, choice.model, transcript=messages)
+                on_event(f"{task}: token budget reached, asking it to hand in its result")
         params: dict[str, Any] = {"model": choice.model, "max_tokens": max_tokens, "system": system,
                                   "messages": messages, "output_config": output_config}
-        if tools:
-            params["tools"] = [t.spec() for t in tools]
+        # Keep tool definitions on the wrap-up call: providers reject histories with tool blocks but no tools.
+        active_tools = [by_name["submit_result"]] if (wrapping_up and use_submit) else tools
+        if active_tools:
+            params["tools"] = [t.spec() for t in active_tools]
         resp = client.create(**params)
         if cost_log is not None:
             cost_log.add(task, getattr(resp, "model", choice.model), resp.usage)
