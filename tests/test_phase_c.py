@@ -122,3 +122,25 @@ def test_requirements_edit_ignores_case(tmp_path):
                                                      "replace": "PyYAML==5.4.1", "why": "w"}])
     assert changed == ["requirements.txt"] and problems == []
     assert (tmp_path / "requirements.txt").read_text() == "PyYAML==5.4.1\nrequests==2.25.0\n"
+
+
+def test_select_fixes_skips_chain_members_and_respects_budget():
+    ps = [{"id": "CH-01", "found_by": "chain:AP-01+AP-02"}, {"id": "AP-01"}, {"id": "AP-02"}, {"id": "AP-03"},
+          {"id": "AP-04"}]
+    assert [p["id"] for p in team.select_fixes(ps, 4, None, 0)] == ["CH-01", "AP-03", "AP-04"]
+    assert [p["id"] for p in team.select_fixes(ps, 4, 150000, 100000)] == ["CH-01"]  # 50k left → 1 fix
+    assert [p["id"] for p in team.select_fixes(ps, 4, 150000, 149000)] == ["CH-01"]  # always at least one
+
+
+def test_defender_sees_current_code_and_requirements(monkeypatch):
+    monkeypatch.setattr(team, "_DEPS", [_dep()])
+    client = MockClient([{"stop_reason": "tool_use", "content": [{"type": "tool_use", "id": "a", "name": "submit_result",
+                                                                  "input": {"summary": "s", "breaks_path_at_step": 1,
+                                                                            "edits": []}}]}])
+    client.supports_structured_output = False
+    path = {"id": "AP-01", "steps": [{"order": 1, "resource": "aws_lambda_function.statement_api"},
+                                     {"order": 2, "resource": "aws_iam_role_policy.statement_api"}]}
+    team.defender(client, path, [], None, root=FINAPP)
+    prompt = client.calls[0]["messages"][0]["content"]
+    assert 'Action = "s3:*"' in prompt  # the real HCL, so `find` can be copied exactly
+    assert "# app/requirements.txt\nPyYAML==5.3.1" in prompt

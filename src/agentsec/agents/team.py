@@ -208,7 +208,8 @@ def skeptic(client, path: dict, tools, log, tiers=None, root: Path | None = None
                                                             "step_checks": [], "reasons": f"no result ({res.stop_reason})"}
 
 
-def defender(client, path: dict, tools, log, tiers=None, feedback: str | None = None, round_no: int = 1) -> dict:
+def defender(client, path: dict, tools, log, tiers=None, feedback: str | None = None, round_no: int = 1,
+             root: Path | None = None) -> dict:
     system = (f"{FRAME}\nYou are a defender agent. Propose the smallest Terraform change that breaks this attack path, "
               "preferring the step that blocks it most reliably. Express each change as an exact text replacement: "
               "`find` must be copied verbatim from the file as it is NOW (read it first with read_file_lines, and copy "
@@ -227,6 +228,14 @@ def defender(client, path: dict, tools, log, tiers=None, feedback: str | None = 
                    "exact edit of that file). If no fix exists, isolate the workload in Terraform instead (require "
                    "authentication on public endpoints, narrow security groups, cut the role's permissions). You may "
                    "do both. A human approves every change.")
+    if root is not None:
+        resources = {s.get("resource", "") for s in path.get("steps", [])}
+        user += ("\n\nCURRENT CODE. Copy every `find` text exactly from here (it already includes earlier fixes). "
+                 "Use these file paths exactly.\n" + context_for(root, load_inventory(root), resources))
+        req_files = sorted({f"{d['source']}/requirements.txt" for d in deps
+                            if (Path(root) / d["source"] / "requirements.txt").is_file()})
+        for rf in req_files:
+            user += f"\n\n# {rf}\n{(Path(root) / rf).read_text(errors='replace')}"
     if feedback:
         user += (f"\n\nThis is round {round_no}. Earlier fixes are already applied to the files you can read. "
                  f"Feedback on the previous round:\n{feedback}\nPropose the additional edits needed.")
@@ -446,7 +455,7 @@ def fix_path(client, path: dict, root: Path, kg, findings, cost, tiers=None, max
                 log_fn(f"{path['id']}: token budget reached, handing to a human")
                 break
             tools = knowledge_tools(kg) + code_tools(work, load_inventory(work), current)
-            fix = defender(client, path, tools, cost, tiers, feedback=feedback, round_no=r)
+            fix = defender(client, path, tools, cost, tiers, feedback=feedback, round_no=r, root=work)
             changed, problems = apply_edits(work, fix.get("edits", []))
             entry = {"round": r, "defender": fix, "applied_files": changed, "apply_problems": problems}
             rounds.append(entry)
@@ -502,6 +511,21 @@ def dependency_tools() -> list:
                  "reachability and the patch/isolate decision. resource may be empty for all.",
                  {"type": "object", "properties": {"resource": {"type": "string"}}, "required": ["resource"],
                   "additionalProperties": False}, dependency_findings)]
+
+
+FIX_TOKENS = 30000  # rough cost of one defender ↔ re-attack loop; used to size how many paths we try to fix
+
+
+def select_fixes(confirmed: list[dict], max_fix: int, token_budget: int | None, used: int) -> list[dict]:
+    """Which confirmed paths to fix: a confirmed chain covers the paths it was built from, so those are
+    skipped; then as many as the remaining budget can realistically afford (at least one)."""
+    covered = {pid for p in confirmed if str(p.get("found_by", "")).startswith("chain:")
+               for pid in p["found_by"].removeprefix("chain:").split("+")}
+    todo = [p for p in confirmed if p.get("id") not in covered]
+    n = max_fix
+    if token_budget:
+        n = max(1, min(max_fix, (token_budget - used) // FIX_TOKENS))
+    return todo[:n]
 
 
 def chain_groups(confirmed: list[dict], graph: dict[str, set[str]], max_groups: int = 3) -> list[list[dict]]:
@@ -640,7 +664,10 @@ def run_team(client, root: Path, kg, out_dir: Path, tiers=None, max_fix: int = 4
         # A confirmed chain is the fuller route: fix it first, ahead of its pieces.
         confirmed = ok + confirmed
 
-    to_fix = confirmed[:max_fix]
+    to_fix = select_fixes(confirmed, max_fix, token_budget, cost.used_tokens)
+    skipped = [p["id"] for p in confirmed if p not in to_fix]
+    if skipped:
+        log_fn(f"Not fixing {', '.join(skipped)} in this run (covered by a confirmed chain, or over the budget)")
     phase("fix")
     log_fn(f"Spawning {len(to_fix)} defender agents, then re-attacking each fix...")
     mapper = ComplianceMapper(kg)
