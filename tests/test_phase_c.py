@@ -91,3 +91,34 @@ def test_report_has_dependency_section():
               "dependencies": [_dep()], "cost": {"input_tokens": 1, "output_tokens": 1, "entries": []}}
     text = render(result)
     assert "## Application dependencies" in text and "high: patch → 5.4" in text and "2026-11-28" in text
+
+
+def test_link_dependency_evidence():
+    paths = [{"steps": [
+        {"resource": "aws_lambda_function.statement_api", "action": "Trigger YAML deserialization (CVE-2020-14343)",
+         "evidence_checks": []},
+        {"resource": "aws_lambda_function.statement_api", "action": "Invoke the function", "evidence_checks": []},
+        {"resource": "aws_s3_bucket.x", "action": "pyyaml somewhere else", "evidence_checks": []}]}]
+    assert team.link_dependency_evidence(paths, [_dep()]) == 1
+    s = paths[0]["steps"]
+    assert s[0]["evidence_checks"] == ["CVE-2020-14343"] and s[0]["auto_evidence"] == ["CVE-2020-14343"]
+    assert s[1]["evidence_checks"] == [] and s[2]["evidence_checks"] == []
+    assert team.link_dependency_evidence(paths, [_dep()]) == 0  # idempotent
+    unreachable = [{"steps": [{"resource": "aws_lambda_function.statement_api", "action": "PyYAML flaw",
+                               "evidence_checks": []}]}]
+    assert team.link_dependency_evidence(unreachable, [_dep(reach="not_imported")]) == 0
+
+
+def test_dependency_context_shows_app_code(monkeypatch):
+    monkeypatch.setattr(team, "_DEPS", [_dep()])
+    ctx = team.dependency_context(FINAPP, {"steps": [{"resource": "aws_lambda_function.statement_api"}]})
+    assert "CVE-2020-14343" in ctx and "yaml.load(event.get" in ctx and "Code (app/handler.py)" in ctx
+    assert team.dependency_context(FINAPP, {"steps": [{"resource": "aws_s3_bucket.cardholder_data"}]}) == ""
+
+
+def test_requirements_edit_ignores_case(tmp_path):
+    (tmp_path / "requirements.txt").write_text("PyYAML==5.3.1\nrequests==2.25.0\n")
+    changed, problems = team.apply_edits(tmp_path, [{"file": "requirements.txt", "find": "pyyaml==5.3.1",
+                                                     "replace": "PyYAML==5.4.1", "why": "w"}])
+    assert changed == ["requirements.txt"] and problems == []
+    assert (tmp_path / "requirements.txt").read_text() == "PyYAML==5.4.1\nrequests==2.25.0\n"

@@ -102,6 +102,55 @@ def _deps_text() -> str:
             if text else "")
 
 
+def link_dependency_evidence(paths: list[dict], deps: list[dict]) -> int:
+    """If a step on a workload names a reachable dependency flaw in its action (CVE ID, advisory ID or the
+    package), add that CVE to the step's evidence. Deterministic: the scan, not the model, decides what exists."""
+    added = 0
+    for p in paths:
+        for s in p.get("steps", []):
+            res = s.get("resource", "").removeprefix("data.")
+            text = f"{s.get('action', '')} {' '.join(s.get('evidence_checks', []))}".lower()
+            for d in deps:
+                if d["resource"] != res or d["reachability"] == "not_imported":
+                    continue
+                ids = [d["advisory"], *d["cves"]]
+                if any(i.lower() in text for i in ids) or d["package"].lower() in text:
+                    cid = next((c for c in ids if c.startswith("CVE-")), d["advisory"])
+                    ev = s.setdefault("evidence_checks", [])
+                    if cid not in ev:
+                        ev.append(cid)
+                        s.setdefault("auto_evidence", []).append(cid)
+                        added += 1
+    return added
+
+
+def dependency_context(root: Path, path: dict, max_lines: int = 30) -> str:
+    """Dependency findings on the path's resources, with the application code where the flaw is used."""
+    resources = {s.get("resource", "").removeprefix("data.") for s in path.get("steps", [])}
+    deps = [d for d in _DEPS if d["resource"] in resources and d["reachability"] != "not_imported"]
+    if not deps:
+        return ""
+    root = Path(root).resolve()
+    parts = ["Dependency scan results for resources on this path (from lockfiles, OSV and a static reachability "
+             "check of the application code, not from Terraform):"]
+    shown: set[str] = set()
+    for d in deps:
+        parts.append(f"- {d['resource']} runs {d['source']}/ with {d['package']} {d['version']}: {d['advisory']} "
+                     f"({d['summary'][:100]}); reachability {d['reachability']}; fixed in "
+                     f"{', '.join(d['fixed_versions']) or 'no fix yet'}")
+        for loc in d["hits"][:1] or d["imports"][:1]:
+            file, _, line = loc.rpartition(":")
+            f = (root / file).resolve()
+            if file in shown or root not in f.parents or not f.is_file():
+                continue
+            shown.add(file)
+            lines = f.read_text(errors="replace").splitlines()
+            n = int(line or 1)
+            a, b = max(1, n - max_lines // 2), min(len(lines), n + max_lines // 2)
+            parts.append(f"  Code ({file}):\n" + "\n".join(f"  {i}: {lines[i - 1]}" for i in range(a, b + 1)))
+    return "\n".join(parts)
+
+
 def attacker(client, focus: str, inventory, findings, tools, log, tiers=None, max_paths: int = 3) -> list[dict]:
     focus_text = APP_FOCUS if focus == "application" else ATTACKER_FOCUS[focus]
     system = (f"{FRAME}\nYou are an attacker agent. Your focus: {focus_text}. Find realistic, multi-step "
@@ -149,6 +198,10 @@ def skeptic(client, path: dict, tools, log, tiers=None, root: Path | None = None
                  "provisioner commands that create resources outside Terraform (for example extra policy "
                  "versions). Check it before rejecting a step for 'missing' evidence.\n"
                  + context_for(root, load_inventory(root), {s.get("resource", "") for s in path.get("steps", [])}))
+        dep_ctx = dependency_context(root, path)
+        if dep_ctx:
+            user += ("\n\n" + dep_ctx + "\nA step that exploits one of these libraries is supported by this scan "
+                     "and code; do not reject it only because Terraform alone does not show it.")
     res = run_agent(client, pick(Task.SKEPTIC, {"iam"}, tiers=tiers), system, user, tools, task="skeptic",
                     output_schema=SKEPTIC_SCHEMA, cost_log=log, max_turns=20)
     return res.output if isinstance(res.output, dict) else {"verdict": "uncertain", "confidence": 0,
@@ -199,7 +252,7 @@ def recheck(client, path: dict, patch_diff: str, tools, log, tiers=None, root: P
 _LINE_PREFIX = re.compile(r"^\s*\d+: ?")
 
 
-def _replace_once(text: str, find: str, replace: str) -> tuple[str | None, str]:
+def _replace_once(text: str, find: str, replace: str, ignore_case: bool = False) -> tuple[str | None, str]:
     """Exact match first; then a whitespace-tolerant line match (models often get indentation wrong
     or copy the `NN: ` prefixes from read_file_lines). Returns (new_text or None, how)."""
     if text.count(find) == 1:
@@ -210,6 +263,9 @@ def _replace_once(text: str, find: str, replace: str) -> tuple[str | None, str]:
         return None, "empty `find`"
     lines = text.splitlines(keepends=True)
     stripped = [ln.strip() for ln in lines]
+    if ignore_case:  # package names are case-insensitive (PyYAML == pyyaml)
+        stripped = [x.lower() for x in stripped]
+        want = [w.lower() for w in want]
     hits = []
     for i in range(len(lines)):
         j, k = i, 0
@@ -272,7 +328,8 @@ def apply_edits(work: Path, edits: list[dict]) -> tuple[list[str], list[str]]:
             problems.append(f"{e['file']}: file not found")
             continue
         before = target.read_text()
-        after, how = _replace_once(before, e["find"], e["replace"])
+        after, how = _replace_once(before, e["find"], e["replace"],
+                                   ignore_case=target.name.startswith("requirements"))
         if after is None:
             problems.append(f"{e['file']}: {how} (needs exactly 1). Read the file again and copy the lines verbatim.")
             continue
@@ -541,6 +598,10 @@ def run_team(client, root: Path, kg, out_dir: Path, tiers=None, max_fix: int = 4
         paths = [p for f, fut in futures.items() for p in fut.result()]
     for i, p in enumerate(paths, 1):
         p["id"] = f"AP-{i:02d}"
+    if _DEPS:
+        n = link_dependency_evidence(paths, _DEPS)
+        if n:
+            log_fn(f"Linked {n} dependency CVE(s) as step evidence (named in the step, confirmed by the scan)")
     log_fn(f"Attackers proposed {len(paths)} paths. Spawning {len(paths)} sceptic agents...")
     phase("skeptic")
 
@@ -566,6 +627,7 @@ def run_team(client, root: Path, kg, out_dir: Path, tiers=None, max_fix: int = 4
             chained = list(pool.map(lambda g: _with_budget(each, chainer, client, g, root, inventory, tools, cost,
                                                            tiers), groups))
         new = [c for c in chained if c]
+        link_dependency_evidence(new, _DEPS)
         for i, c in enumerate(new, 1):
             c["id"] = f"CH-{i:02d}"
         with ThreadPoolExecutor(workers) as pool:
