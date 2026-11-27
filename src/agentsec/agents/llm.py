@@ -107,11 +107,25 @@ def _block_to_param(b: Any) -> dict:
 def run_agent(client: LLMClient, choice: ModelChoice, system: str, user: str, tools: list[Tool],
               *, task: str, output_schema: dict | None = None, max_turns: int = 20,
               cost_log: CostLog | None = None, max_tokens: int = 16000) -> AgentResult:
-    """Manual tool-use loop. Returns parsed JSON when `output_schema` is given."""
+    """Manual tool-use loop. Returns parsed JSON when `output_schema` is given.
+
+    Providers without structured output (e.g. Bedrock Converse) get a `submit_result` tool whose input
+    schema is the output schema; the loop ends when the model calls it."""
+    submitted: dict[str, Any] = {}
+    use_submit = bool(output_schema) and not getattr(client, "supports_structured_output", True)
+    if use_submit:
+        def _submit(**kw: Any) -> str:
+            submitted["result"] = kw
+            return "Received."
+
+        tools = [*tools, Tool("submit_result", "Submit your final result. Call exactly once, when you are done.",
+                              output_schema, _submit)]
+        system = (f"{system}\n\nWhen you have finished, call the `submit_result` tool exactly once with your "
+                  "complete result. Do not write the result as plain text.")
     by_name = {t.name: t for t in tools}
     messages: list[dict] = [{"role": "user", "content": user}]
     output_config: dict[str, Any] = {"effort": choice.effort}
-    if output_schema:
+    if output_schema and not use_submit:
         output_config["format"] = {"type": "json_schema", "schema": output_schema}
     for turn in range(1, max_turns + 1):
         params: dict[str, Any] = {"model": choice.model, "max_tokens": max_tokens, "system": system,
@@ -143,10 +157,18 @@ def run_agent(client: LLMClient, choice: ModelChoice, system: str, user: str, to
                     results.append({"type": "tool_result", "tool_use_id": b.id, "content": f"Error: {e}",
                                     "is_error": True})
             messages.append({"role": "user", "content": results})  # all results in one message
+            if "result" in submitted:
+                return AgentResult(submitted["result"], "submitted", turn, choice.model, transcript=messages)
             continue
         text = "".join(b.text for b in resp.content if b.type == "text")
         output: dict | str | None = text
-        if output_schema:
+        if use_submit:
+            # The model answered in text instead of calling submit_result: ask once more.
+            if turn < max_turns:
+                messages.append({"role": "user", "content": "Please call the `submit_result` tool with your result."})
+                continue
+            output = None
+        elif output_schema:
             try:
                 output = json.loads(text)
             except json.JSONDecodeError:

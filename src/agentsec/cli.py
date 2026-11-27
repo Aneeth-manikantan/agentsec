@@ -129,5 +129,36 @@ def deps(path: str = typer.Argument(..., help="Python project folder."),
     typer.echo(f"\nFull result: {out}")
 
 
+@app.command("attack")
+def attack(path: str = typer.Argument(..., help="Folder with Terraform code."),
+           provider: str = typer.Option("bedrock", help="bedrock (model from .env) or anthropic."),
+           max_fix: int = typer.Option(4, help="How many confirmed paths the defenders fix."),
+           out: str = typer.Option("out/team", help="Output folder.")):
+    """Run the agent team: parallel attackers, sceptics, defenders, re-attack, compliance evidence."""
+    from datetime import datetime
+    from pathlib import Path
+
+    from agentsec.agents.router import single_model_tiers
+    from agentsec.agents.team import run_team
+    from agentsec.kg.query import KnowledgeGraph
+    from agentsec.report.evidence import render
+
+    if provider == "bedrock":
+        from agentsec.agents.bedrock import BedrockConverseClient
+
+        client = BedrockConverseClient()
+        tiers = single_model_tiers(client.model_id)
+    else:
+        from agentsec.agents.llm import AnthropicClient
+
+        client, tiers = AnthropicClient(), None
+    out_dir = Path(out) / datetime.now().strftime("%Y%m%d-%H%M%S")
+    result = run_team(client, Path(path), KnowledgeGraph(), out_dir, tiers=tiers, max_fix=max_fix)
+    (out_dir / "report.md").write_text(render(result))
+    c = result["cost"]
+    typer.echo(f"\nDone. {len(result['paths'])} paths. Tokens {c['input_tokens']:,} in / {c['output_tokens']:,} out "
+               f"in {len(c['entries'])} calls.\nReport: {out_dir / 'report.md'}")
+
+
 if __name__ == "__main__":
     app()

@@ -7,3 +7,5 @@ data/
 testbeds/terragoat/
 testbeds/cloudgoat/
 out/
+.env
+.env.*

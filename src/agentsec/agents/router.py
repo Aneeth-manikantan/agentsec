@@ -58,15 +58,22 @@ PRICES = {
 CONFIDENCE_FLOOR = 0.6  # below this, the result is re-run one tier up
 
 
-def pick(task: Task, touches: set[str] | None = None) -> ModelChoice:
+def single_model_tiers(model: str) -> dict[int, ModelChoice]:
+    """For providers that serve one model (e.g. Qwen3 on Bedrock): every tier uses it.
+    Routing logic stays in place, so more models can be slotted in later."""
+    return {t: ModelChoice(t, model, c.effort) for t, c in TIERS.items()}
+
+
+def pick(task: Task, touches: set[str] | None = None, tiers: dict[int, ModelChoice] | None = None) -> ModelChoice:
+    tiers = tiers or TIERS
     tier = BASE_TIER[task]
     if touches and {t.lower() for t in touches} & SENSITIVE:
         tier = max(tier, 2)
-    return TIERS[tier]
+    return tiers[tier]
 
 
-def escalate(choice: ModelChoice) -> ModelChoice | None:
-    return TIERS.get(choice.tier + 1)
+def escalate(choice: ModelChoice, tiers: dict[int, ModelChoice] | None = None) -> ModelChoice | None:
+    return (tiers or TIERS).get(choice.tier + 1)
 
 
 def needs_escalation(confidence: float | None, disagreement: bool = False) -> bool:
