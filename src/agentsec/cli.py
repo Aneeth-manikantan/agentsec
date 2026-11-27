@@ -133,6 +133,7 @@ def deps(path: str = typer.Argument(..., help="Python project folder."),
 def attack(path: str = typer.Argument(..., help="Folder with Terraform code."),
            provider: str = typer.Option("bedrock", help="bedrock (model from .env) or anthropic."),
            max_fix: int = typer.Option(4, help="How many confirmed paths the defenders fix."),
+           max_rounds: int = typer.Option(3, help="Defender/re-attack rounds per path before handing to a human."),
            out: str = typer.Option("out/team", help="Output folder.")):
     """Run the agent team: parallel attackers, sceptics, defenders, re-attack, compliance evidence."""
     from datetime import datetime
@@ -166,7 +167,8 @@ def attack(path: str = typer.Argument(..., help="Folder with Terraform code."),
             live.write(line + "\n")
 
     log(f"Live log: {out_dir / 'live.log'}  model: {getattr(client, 'model_id', 'claude')}")
-    result = run_team(client, Path(path), KnowledgeGraph(), out_dir, tiers=tiers, max_fix=max_fix, log_fn=log)
+    result = run_team(client, Path(path), KnowledgeGraph(), out_dir, tiers=tiers, max_fix=max_fix, log_fn=log,
+                      max_rounds=max_rounds)
     (out_dir / "report.md").write_text(render(result))
     c = result["cost"]
     typer.echo(f"\nDone. {len(result['paths'])} paths. Tokens {c['input_tokens']:,} in / {c['output_tokens']:,} out "

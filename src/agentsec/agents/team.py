@@ -8,10 +8,10 @@ from __future__ import annotations
 
 import difflib
 import json
+import re
 import shutil
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -103,13 +103,17 @@ def skeptic(client, path: dict, tools, log, tiers=None) -> dict:
                                                             "step_checks": [], "reasons": f"no result ({res.stop_reason})"}
 
 
-def defender(client, path: dict, tools, log, tiers=None) -> dict:
+def defender(client, path: dict, tools, log, tiers=None, feedback: str | None = None, round_no: int = 1) -> dict:
     system = (f"{FRAME}\nYou are a defender agent. Propose the smallest Terraform change that breaks this attack path, "
               "preferring the step that blocks it most reliably. Express each change as an exact text replacement: "
-              "`find` must be copied verbatim from the file (read it first) and appear exactly once; `replace` is "
-              "the new text. Keep the code valid HCL and do not change unrelated resources.")
+              "`find` must be copied verbatim from the file as it is NOW (read it first with read_file_lines, and copy "
+              "whole lines without the line-number prefix) and appear exactly once; `replace` is the new text. "
+              "Keep the code valid HCL and do not change unrelated resources.")
     user = f"Attack path to break:\n{json.dumps(path, indent=1)}"
-    res = run_agent(client, pick(Task.FIX, tiers=tiers), system, user, tools, task="defender",
+    if feedback:
+        user += (f"\n\nThis is round {round_no}. Earlier fixes are already applied to the files you can read. "
+                 f"Feedback on the previous round:\n{feedback}\nPropose the additional edits needed.")
+    res = run_agent(client, pick(Task.FIX, tiers=tiers), system, user, tools, task=f"defender:r{round_no}",
                     output_schema=DEFENDER_SCHEMA, cost_log=log, max_turns=20)
     return res.output if isinstance(res.output, dict) else {"summary": f"no result ({res.stop_reason})",
                                                             "breaks_path_at_step": 0, "edits": []}
@@ -125,38 +129,166 @@ def recheck(client, path: dict, patch_diff: str, tools, log, tiers=None) -> dict
                                                             "reasons": f"no result ({res.stop_reason})"}
 
 
-def apply_edits(src: Path, dest: Path, edits: list[dict]) -> tuple[list[str], list[str]]:
-    """Apply text edits to a copy of the repo. Returns (unified diffs, problems)."""
-    diffs, problems = [], []
+_LINE_PREFIX = re.compile(r"^\s*\d+: ?")
+
+
+def _replace_once(text: str, find: str, replace: str) -> tuple[str | None, str]:
+    """Exact match first; then a whitespace-tolerant line match (models often get indentation wrong
+    or copy the `NN: ` prefixes from read_file_lines). Returns (new_text or None, how)."""
+    if text.count(find) == 1:
+        return text.replace(find, replace), "exact"
+    want = [_LINE_PREFIX.sub("", ln).strip() for ln in find.strip("\n").splitlines()]
+    want = [w for w in want if w]
+    if not want:
+        return None, "empty `find`"
+    lines = text.splitlines(keepends=True)
+    stripped = [ln.strip() for ln in lines]
+    hits = []
+    for i in range(len(lines)):
+        j, k = i, 0
+        while j < len(lines) and k < len(want):
+            if stripped[j] == "":
+                j += 1
+                continue
+            if stripped[j] != want[k]:
+                break
+            j, k = j + 1, k + 1
+        if k == len(want) and stripped[i] == want[0]:
+            hits.append((i, j))
+    if len(hits) != 1:
+        return None, f"`find` text matches {text.count(find)} times exactly and {len(hits)} times ignoring whitespace"
+    i, j = hits[0]
+    indent = lines[i][: len(lines[i]) - len(lines[i].lstrip())]
+    new = [_LINE_PREFIX.sub("", ln) for ln in replace.strip("\n").splitlines()]
+    body = "".join((indent + ln.lstrip() if ln.strip() else "") + "\n" for ln in new) if replace.strip() else ""
+    return "".join(lines[:i]) + body + "".join(lines[j:]), "whitespace-tolerant"
+
+
+def apply_edits(work: Path, edits: list[dict]) -> tuple[list[str], list[str]]:
+    """Apply text edits to the working copy in place. Returns (files changed, problems)."""
+    changed, problems = [], []
     for e in edits:
-        target = (dest / e["file"]).resolve()
-        if dest.resolve() not in target.parents or not target.exists():
+        target = (work / e["file"]).resolve()
+        if work.resolve() not in target.parents or not target.exists():
             problems.append(f"{e['file']}: file not found")
             continue
         before = target.read_text()
-        if before.count(e["find"]) != 1:
-            problems.append(f"{e['file']}: `find` text occurs {before.count(e['find'])} times (needs exactly 1)")
+        after, how = _replace_once(before, e["find"], e["replace"])
+        if after is None:
+            problems.append(f"{e['file']}: {how} (needs exactly 1). Read the file again and copy the lines verbatim.")
             continue
-        after = before.replace(e["find"], e["replace"])
         try:
             hcl2.loads(after)
         except Exception as ex:  # invalid HCL
-            problems.append(f"{e['file']}: edit produces invalid HCL ({str(ex)[:120]})")
+            problems.append(f"{e['file']}: edit produces invalid HCL ({str(ex)[:160]})")
             continue
         target.write_text(after)
-        diffs.append("".join(difflib.unified_diff(before.splitlines(True), after.splitlines(True),
-                                                  f"a/{e['file']}", f"b/{e['file']}")))
-    return diffs, problems
+        changed.append(e["file"])
+    return changed, problems
 
 
-def _path_checks(path: dict, findings) -> set[str]:
-    resources = {s.get("resource", "").removeprefix("data.") for s in path.get("steps", [])}
-    ids = {c for s in path.get("steps", []) for c in s.get("evidence_checks", []) if c.startswith("CKV")}
-    ids |= {f.check_id for f in findings if f.resource in resources}
-    return ids
+def repo_diff(original: Path, work: Path) -> list[str]:
+    """Unified diffs for every .tf file that differs between the original and the working copy."""
+    diffs = []
+    for path in sorted(work.rglob("*.tf")):
+        rel = path.relative_to(work)
+        before = (original / rel).read_text() if (original / rel).exists() else ""
+        after = path.read_text()
+        if before != after:
+            diffs.append("".join(difflib.unified_diff(before.splitlines(True), after.splitlines(True),
+                                                      f"a/{rel}", f"b/{rel}")))
+    return diffs
 
 
-def run_team(client, root: Path, kg, out_dir: Path, tiers=None, max_fix: int = 4, workers: int = 3, log_fn=print) -> dict:
+def _req_level(requirement_id: str) -> str:
+    """Prowler numbers PCI DSS testing items one level below the requirement (1.2.5.6 → 1.2.5)."""
+    parts = requirement_id.split(".")
+    return ".".join(parts[:3]) if len(parts) > 3 and parts[0].isdigit() else requirement_id
+
+
+def step_compliance(step: dict, findings_by_resource: dict[str, set[str]], mapper) -> dict:
+    """Compliance for one step, from the scanner checks the attacker cited as evidence.
+    A cited check counts only if it really fails on the cited resource."""
+    resource = step.get("resource", "").removeprefix("data.")
+    real = findings_by_resource.get(resource, set())
+    cited = [c for c in step.get("evidence_checks", []) if c.startswith("CKV")]
+    verified = sorted(c for c in cited if c in real)
+    links: dict[tuple[str, str], dict] = {}
+    for cid in verified:
+        for link in mapper.map_check(cid).links:
+            key = (link.framework, _req_level(link.requirement_id))
+            entry = links.setdefault(key, {"framework": link.framework, "requirement": key[1],
+                                           "section": link.section, "confidence": link.confidence,
+                                           "sources": link.sources, "review_status": link.review_status,
+                                           "via_checkov": []})
+            if cid not in entry["via_checkov"]:
+                entry["via_checkov"].append(cid)
+            if ["high", "medium", "low"].index(link.confidence) < ["high", "medium", "low"].index(entry["confidence"]):
+                entry["confidence"] = link.confidence
+    gaps = sorted(c for c in verified if not mapper.map_check(c).links)
+    return {"verified_checks": verified, "unverified_checks": sorted(set(cited) - set(verified)), "gap_checks": gaps,
+            "links": sorted(links.values(), key=lambda x: (x["framework"], x["requirement"]))}
+
+
+def path_compliance(path: dict, findings, mapper) -> list[dict]:
+    by_res: dict[str, set[str]] = {}
+    for f in findings:
+        by_res.setdefault(f.resource, set()).add(f.check_id)
+    merged: dict[tuple[str, str], dict] = {}
+    for step in path.get("steps", []):
+        sc = step_compliance(step, by_res, mapper)
+        step["compliance"] = sc
+        for link in sc["links"]:
+            key = (link["framework"], link["requirement"])
+            entry = merged.setdefault(key, {**link, "via_checkov": [], "steps": []})
+            entry["via_checkov"] = sorted(set(entry["via_checkov"]) | set(link["via_checkov"]))
+            entry["steps"].append(step.get("order"))
+    return sorted(merged.values(), key=lambda x: (x["framework"], x["requirement"]))
+
+
+def fix_path(client, path: dict, root: Path, kg, findings, cost, tiers=None, max_rounds: int = 3,
+             log_fn=print) -> dict:
+    """Defender ↔ re-attack loop on a working copy. Each round: the defender proposes edits on the current
+    code; failures to apply, or a re-attack that still succeeds, go back to the defender as feedback.
+    Ends `blocked` or, after `max_rounds`, `needs_human`."""
+    rounds: list[dict] = []
+    feedback: str | None = None
+    status = "needs_human"
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp) / "repo"
+        shutil.copytree(root, work, ignore=shutil.ignore_patterns(".git", ".terraform"))
+        current = findings
+        for r in range(1, max_rounds + 1):
+            tools = knowledge_tools(kg) + code_tools(work, load_inventory(work), current)
+            fix = defender(client, path, tools, cost, tiers, feedback=feedback, round_no=r)
+            changed, problems = apply_edits(work, fix.get("edits", []))
+            entry = {"round": r, "defender": fix, "applied_files": changed, "apply_problems": problems}
+            rounds.append(entry)
+            if not changed:
+                feedback = "None of your edits could be applied:\n- " + "\n- ".join(problems or ["no edits proposed"])
+                log_fn(f"{path['id']} round {r}: edits not applied, retrying with feedback")
+                continue
+            current = run_checkov(work)
+            ptools = knowledge_tools(kg) + code_tools(work, load_inventory(work), current)
+            rc = recheck(client, path, "\n".join(repo_diff(root, work)), ptools, cost, tiers)
+            entry["recheck"] = rc
+            if not rc.get("still_possible"):
+                status = "blocked"
+                log_fn(f"{path['id']} round {r}: re-attack blocked")
+                break
+            feedback = (("Some edits failed: " + "; ".join(problems) + "\n") if problems else "") + \
+                f"After your fix the re-attack says the path is STILL POSSIBLE: {rc.get('reasons', '')}"
+            log_fn(f"{path['id']} round {r}: still possible, retrying with feedback")
+        diffs = repo_diff(root, work)
+        before = {(f.check_id, f.resource) for f in findings}
+        after = {(f.check_id, f.resource) for f in current}
+    return {"status": status, "rounds": rounds, "diffs": diffs,
+            "scanner_resolved": sorted(f"{c} on {r}" for c, r in before - after),
+            "scanner_new": sorted(f"{c} on {r}" for c, r in after - before)}
+
+
+def run_team(client, root: Path, kg, out_dir: Path, tiers=None, max_fix: int = 4, workers: int = 3, log_fn=print,
+             max_rounds: int = 3) -> dict:
     global _EVENT_SINK
     root = Path(root)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -188,35 +320,14 @@ def run_team(client, root: Path, kg, out_dir: Path, tiers=None, max_fix: int = 4
     mapper = ComplianceMapper(kg)
 
     def fix_one(p: dict) -> dict:
-        fix = defender(client, p, tools, cost, tiers)
-        with tempfile.TemporaryDirectory() as tmp:
-            patched = Path(tmp) / "repo"
-            shutil.copytree(root, patched, ignore=shutil.ignore_patterns(".git", ".terraform"))
-            diffs, problems = apply_edits(root, patched, fix.get("edits", []))
-            fixed_checks: list[str] = []
-            re = {"still_possible": True, "confidence": 0, "reasons": "fix could not be applied"}
-            if diffs:
-                before = {(f.check_id, f.resource) for f in findings}
-                after_findings = run_checkov(patched)
-                after = {(f.check_id, f.resource) for f in after_findings}
-                fixed_checks = sorted(f"{c} on {r}" for c, r in before - after)
-                ptools = knowledge_tools(kg) + code_tools(patched, load_inventory(patched), after_findings)
-                re = recheck(client, p, "\n".join(diffs), ptools, cost, tiers)
-        return {"defender": fix, "diffs": diffs, "apply_problems": problems, "scanner_resolved": fixed_checks,
-                "recheck": re}
+        return fix_path(client, p, root, kg, findings, cost, tiers, max_rounds=max_rounds, log_fn=log_fn)
 
     with ThreadPoolExecutor(workers) as pool:
         for p, result in zip(to_fix, pool.map(fix_one, to_fix), strict=True):
             p["fix"] = result
 
     for p in paths:
-        links = {}
-        for cid in sorted(_path_checks(p, findings)):
-            for link in mapper.map_check(cid).links:
-                key = (link.framework, link.requirement_id)
-                entry = links.setdefault(key, {**asdict(link), "via_checkov": []})
-                entry["via_checkov"].append(cid)
-        p["compliance"] = sorted(links.values(), key=lambda x: (x["framework"], x["requirement_id"]))
+        p["compliance"] = path_compliance(p, findings, mapper)
 
     result = {"root": str(root), "created_at": datetime.now(UTC).isoformat(timespec="seconds"),
               "model": getattr(client, "model_id", "?"), "resources": len(inventory), "findings": len(findings),
