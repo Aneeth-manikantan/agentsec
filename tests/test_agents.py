@@ -66,6 +66,18 @@ def test_code_tools_stay_inside_repo(tmp_path):
         read.fn("../secret.txt", 1, 1)
 
 
+def test_agent_loop_stops_at_token_budget():
+    client = MockClient([
+        {"stop_reason": "tool_use", "content": [
+            {"type": "tool_use", "id": "t", "name": "get_technique", "input": {"technique_id": "T1"}}],
+         "usage": {"input_tokens": 900, "output_tokens": 200}},
+        {"stop_reason": "end_turn", "content": [{"type": "text", "text": "never reached"}]},
+    ])
+    log = CostLog(budget_tokens=1000)
+    res = run_agent(client, router.pick(Task.PARSE), "sys", "u", [_echo_tool([])], task="t", cost_log=log)
+    assert res.stop_reason == "budget" and len(client.calls) == 1 and log.used_tokens == 1100
+
+
 def test_agent_loop_refusal():
     client = MockClient([{"stop_reason": "refusal", "content": []}])
     res = run_agent(client, router.pick(Task.REVIEW_CODE), "sys", "u", [], task="review")

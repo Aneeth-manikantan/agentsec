@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from collections import Counter
 
-STATUS_TEXT = {"blocked": "fixed (re-attack blocked)", "needs_human": "needs human (not blocked after retries)"}
+STATUS_TEXT = {"blocked": "fixed (re-attack blocked)", "needs_human": "needs human (not blocked after retries)",
+               "budget_reached": "needs human (token budget reached)"}
 
 
 def _status(p: dict) -> str:
@@ -37,7 +38,9 @@ def render(result: dict) -> str:
         f"- Attack paths proposed: {len(paths)} · confirmed {verdicts['confirmed']} · rejected {verdicts['rejected']}"
         f" · uncertain {verdicts['uncertain']}",
         f"- Fixes: {fixes['blocked']} blocked on re-attack · {fixes['needs_human']} need a human",
-        f"- Tokens: {c['input_tokens']:,} in / {c['output_tokens']:,} out over {len(c['entries'])} model calls",
+        f"- Tokens: {c['input_tokens']:,} in / {c['output_tokens']:,} out over {len(c['entries'])} model calls"
+        + (f" (budget {c['token_budget']:,}{', reached' if c.get('budget_reached') else ''})"
+           if c.get("token_budget") else ""),
         "",
         "> Code-only analysis: paths are verified against the code by a sceptic agent and scanners, not exploited "
         "on live infrastructure. Compliance links come only from scanner checks the attacker cited for a step AND "

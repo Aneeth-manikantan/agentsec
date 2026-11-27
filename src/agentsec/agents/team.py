@@ -259,6 +259,10 @@ def fix_path(client, path: dict, root: Path, kg, findings, cost, tiers=None, max
         shutil.copytree(root, work, ignore=shutil.ignore_patterns(".git", ".terraform"))
         current = findings
         for r in range(1, max_rounds + 1):
+            if cost is not None and cost.exhausted:
+                status = "budget_reached"
+                log_fn(f"{path['id']}: token budget reached, handing to a human")
+                break
             tools = knowledge_tools(kg) + code_tools(work, load_inventory(work), current)
             fix = defender(client, path, tools, cost, tiers, feedback=feedback, round_no=r)
             changed, problems = apply_edits(work, fix.get("edits", []))
@@ -287,17 +291,29 @@ def fix_path(client, path: dict, root: Path, kg, findings, cost, tiers=None, max
             "scanner_new": sorted(f"{c} on {r}" for c, r in after - before)}
 
 
+# Share of the token budget each phase may use, cumulatively. Attackers cannot starve the later phases.
+PHASE_SHARE = {"attack": 0.45, "skeptic": 0.70, "fix": 1.0}
+
+
 def run_team(client, root: Path, kg, out_dir: Path, tiers=None, max_fix: int = 4, workers: int = 3, log_fn=print,
-             max_rounds: int = 3) -> dict:
+             max_rounds: int = 3, token_budget: int | None = None) -> dict:
     global _EVENT_SINK
     root = Path(root)
     out_dir.mkdir(parents=True, exist_ok=True)
     _EVENT_SINK = log_fn
     cost = CostLog()
+
+    def phase(name: str) -> None:
+        if token_budget:
+            cost.budget_tokens = int(token_budget * PHASE_SHARE[name])
+            log_fn(f"[budget] {name}: may use up to {cost.budget_tokens:,} tokens in total "
+                   f"({cost.used_tokens:,} used so far of {token_budget:,})")
+
     inventory, findings = load_inventory(root), run_checkov(root)
     log_fn(f"Deterministic layer: {len(inventory)} resources, {len(findings)} scanner findings")
     tools = knowledge_tools(kg) + code_tools(root, inventory, findings)
 
+    phase("attack")
     log_fn(f"Spawning {len(ATTACKER_FOCUS)} attacker agents in parallel: {', '.join(ATTACKER_FOCUS)}")
     with ThreadPoolExecutor(workers) as pool:
         futures = {f: pool.submit(attacker, client, f, inventory, findings, tools, cost, tiers) for f in ATTACKER_FOCUS}
@@ -305,6 +321,7 @@ def run_team(client, root: Path, kg, out_dir: Path, tiers=None, max_fix: int = 4
     for i, p in enumerate(paths, 1):
         p["id"] = f"AP-{i:02d}"
     log_fn(f"Attackers proposed {len(paths)} paths. Spawning {len(paths)} sceptic agents...")
+    phase("skeptic")
 
     with ThreadPoolExecutor(workers) as pool:
         verdicts = list(pool.map(lambda p: skeptic(client, p, tools, cost, tiers), paths))
@@ -316,6 +333,7 @@ def run_team(client, root: Path, kg, out_dir: Path, tiers=None, max_fix: int = 4
            f"uncertain {sum(p['skeptic'].get('verdict') == 'uncertain' for p in paths)}")
 
     to_fix = confirmed[:max_fix]
+    phase("fix")
     log_fn(f"Spawning {len(to_fix)} defender agents, then re-attacking each fix...")
     mapper = ComplianceMapper(kg)
 
@@ -332,6 +350,7 @@ def run_team(client, root: Path, kg, out_dir: Path, tiers=None, max_fix: int = 4
     result = {"root": str(root), "created_at": datetime.now(UTC).isoformat(timespec="seconds"),
               "model": getattr(client, "model_id", "?"), "resources": len(inventory), "findings": len(findings),
               "paths": paths, "cost": {"entries": cost.entries, "total_usd": cost.total_usd,
+                                       "token_budget": token_budget, "budget_reached": cost.exhausted,
                                        "input_tokens": sum(e["input_tokens"] for e in cost.entries),
                                        "output_tokens": sum(e["output_tokens"] for e in cost.entries)}}
     (out_dir / "team_result.json").write_text(json.dumps(result, indent=2, default=str))

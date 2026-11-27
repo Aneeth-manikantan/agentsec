@@ -74,6 +74,15 @@ class Tool:
 @dataclass
 class CostLog:
     entries: list[dict] = field(default_factory=list)
+    budget_tokens: int | None = None  # hard cap on input+output tokens for the whole run
+
+    @property
+    def used_tokens(self) -> int:
+        return sum(e["input_tokens"] + e["output_tokens"] for e in self.entries)
+
+    @property
+    def exhausted(self) -> bool:
+        return self.budget_tokens is not None and self.used_tokens >= self.budget_tokens
 
     def add(self, task: str, model: str, usage: Any) -> None:
         it, ot = getattr(usage, "input_tokens", 0), getattr(usage, "output_tokens", 0)
@@ -129,6 +138,10 @@ def run_agent(client: LLMClient, choice: ModelChoice, system: str, user: str, to
     if output_schema and not use_submit:
         output_config["format"] = {"type": "json_schema", "schema": output_schema}
     for turn in range(1, max_turns + 1):
+        if cost_log is not None and cost_log.exhausted:
+            if on_event:
+                on_event(f"{task} stopped: token budget of {cost_log.budget_tokens:,} reached")
+            return AgentResult(None, "budget", turn - 1, choice.model, transcript=messages)
         params: dict[str, Any] = {"model": choice.model, "max_tokens": max_tokens, "system": system,
                                   "messages": messages, "output_config": output_config}
         if tools:
