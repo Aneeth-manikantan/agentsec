@@ -36,7 +36,12 @@ Milestones M0–M4 are built, and a first cut of the agent team runs end to end 
 | 28 Nov | B1 AWS Security Hub as a second source (140 PCI DSS v4.0.1 controls parsed from the AWS docs) | Done. 11 check→requirement links on TerraGoat now reach high confidence |
 | 28 Nov | B2 `agentsec map-gaps`: agent drafts NIST IR 8477 links for unlinked checks | Done. 69 draft links for 39 of 40 checks, 26.7k tokens. Privilege escalation → PCI DSS 7.2.1 (draft) |
 | 28 Nov | B3 `agentsec review`: human accept / reject / edit, recorded with name and date | Done. **No mappings reviewed yet: needs a human** |
-| 28 Nov | D1 `agentsec eval`: CloudGoat ground truth (5 scenarios) and scoring | Built and tested. Not run yet |
+| 28 Nov | D1 `agentsec eval`: CloudGoat ground truth (5 scenarios) and scoring | **Baseline: route found in 3 of 5** (Qwen3, 150k per scenario, 577k total). See `eval/results/2026-11-28-baseline-qwen3.md` |
+
+**What the baseline says to fix next:**
+1. **Sceptic context:** give sceptics the resources linked to the cited ones (attachments, `file()` JSON, provisioners), not just the cited lines. That alone caused the rollback miss: 6 correct paths across the eval were wrongly rejected.
+2. **Cross-identity chaining:** attackers find the pieces (leaked keys, then what those keys can do) but don't join them into one path. Add a "chain" step that merges confirmed paths sharing a credential or resource.
+3. Then **A4** (two sceptics with a tie-breaker), re-run `agentsec eval`, and compare with the baseline.
 
 **Found while building B2:** Prowler's DORA mapping links IAM privilege-escalation checks to DORA **Article 30**, which is about contractual provisions with ICT third-party providers. That looks wrong. Treat Prowler's DORA links with caution until reviewed (B5).
 
