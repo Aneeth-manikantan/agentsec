@@ -12,7 +12,30 @@ uv tool install checkov      # Terraform scanner, kept in its own environment
 brew install hashicorp/tap/terraform
 ```
 
-Test beds (not committed):
+## Usage
+
+```bash
+uv run agentsec kg build                                  # download sources, build data/knowledge.duckdb
+uv run agentsec scan testbeds/terragoat/terraform/aws     # Checkov findings → PCI DSS / DORA with confidence
+uv run agentsec deps testbeds/vulnapp                     # Python advisories, KEV/EPSS, reachability, decision
+uv run agentsec kg query technique T1562.008              # ad-hoc knowledge lookups
+uv run pytest                                             # tests (network tests: -m network)
+```
+
+## Status
+
+| Milestone | State |
+| --- | --- |
+| M0 Setup | Done |
+| M1 Knowledge layer (ATT&CK, KEV, Prowler PCI/DORA, Mappings Explorer, CWE/CAPEC) | Done |
+| M2 Terraform scan + compliance mapping (`mappings/checkov_to_prowler.yaml`, draft) | Done |
+| M3 Python dependency module | Done |
+| M4 Agent runtime, router, tools (tested with `MockClient`) | Done |
+| M5–M8 Attacker, sceptic, defender, re-attack loop, compliance agent, evaluation | Needs an Anthropic API key |
+
+The crosswalk in `mappings/` is an AI draft: every entry needs human review before it counts as audit evidence.
+
+Test beds (TerraGoat and CloudGoat are not committed; `testbeds/vulnapp` is):
 
 ```bash
 git clone --depth 1 https://github.com/bridgecrewio/terragoat.git testbeds/terragoat
