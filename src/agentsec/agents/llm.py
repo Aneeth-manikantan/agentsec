@@ -1,0 +1,155 @@
+"""Claude API access and the agent loop.
+
+We own the loop (rather than using the SDK's beta tool runner) because the router switches models,
+we log cost per task, and tests replay scripted responses through MockClient without an API key.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from types import SimpleNamespace
+from typing import Any, Protocol
+
+from agentsec.agents.router import ModelChoice, cost_usd
+
+# Server-side refusal fallback (beta). Haiku 5.5 has no server-side fallback.
+FALLBACK_BETA = "server-side-fallback-2026-07-01"
+FALLBACK_MODELS = {"claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-2"}
+
+
+class LLMClient(Protocol):
+    def create(self, **params: Any) -> Any: ...
+
+
+class AnthropicClient:
+    """Real client. Needs ANTHROPIC_API_KEY (or `ant auth login`)."""
+
+    def __init__(self):
+        import anthropic
+
+        self._client = anthropic.Anthropic()
+
+    def create(self, **params: Any) -> Any:
+        if params.get("model") in FALLBACK_MODELS:
+            params = {**params, "betas": [FALLBACK_BETA], "fallbacks": "default"}
+        return self._client.beta.messages.create(**params)
+
+
+class MockClient:
+    """Replays scripted responses. Each script item is a dict:
+    {"content": [{"type": "text", "text": ...} | {"type": "tool_use", "id", "name", "input"}],
+     "stop_reason": "end_turn" | "tool_use" | "refusal" | ..., "usage": {"input_tokens", "output_tokens"}}"""
+
+    def __init__(self, script: list[dict]):
+        self.script = list(script)
+        self.calls: list[dict] = []
+
+    def create(self, **params: Any) -> Any:
+        self.calls.append(params)
+        if not self.script:
+            raise RuntimeError("MockClient script exhausted")
+        item = self.script.pop(0)
+        return SimpleNamespace(
+            content=[SimpleNamespace(**b) for b in item["content"]],
+            stop_reason=item.get("stop_reason", "end_turn"),
+            model=params["model"],
+            usage=SimpleNamespace(**{"input_tokens": 100, "output_tokens": 50, **item.get("usage", {})}),
+        )
+
+
+@dataclass
+class Tool:
+    name: str
+    description: str
+    input_schema: dict
+    fn: Callable[..., Any]
+
+    def spec(self) -> dict:
+        return {"name": self.name, "description": self.description, "input_schema": self.input_schema,
+                "strict": True}
+
+
+@dataclass
+class CostLog:
+    entries: list[dict] = field(default_factory=list)
+
+    def add(self, task: str, model: str, usage: Any) -> None:
+        it, ot = getattr(usage, "input_tokens", 0), getattr(usage, "output_tokens", 0)
+        self.entries.append({"task": task, "model": model, "input_tokens": it, "output_tokens": ot,
+                             "usd": round(cost_usd(model, it, ot), 6)})
+
+    @property
+    def total_usd(self) -> float:
+        return round(sum(e["usd"] for e in self.entries), 6)
+
+
+@dataclass
+class AgentResult:
+    output: dict | str | None
+    stop_reason: str
+    turns: int
+    model: str
+    refused: bool = False
+    transcript: list[dict] = field(default_factory=list)
+
+
+def _block_to_param(b: Any) -> dict:
+    if b.type == "text":
+        return {"type": "text", "text": b.text}
+    if b.type == "tool_use":
+        return {"type": "tool_use", "id": b.id, "name": b.name, "input": b.input}
+    # Any other block (thinking, fallback, ...) is passed back unchanged when the SDK object supports it.
+    return b.model_dump() if hasattr(b, "model_dump") else dict(vars(b))
+
+
+def run_agent(client: LLMClient, choice: ModelChoice, system: str, user: str, tools: list[Tool],
+              *, task: str, output_schema: dict | None = None, max_turns: int = 20,
+              cost_log: CostLog | None = None, max_tokens: int = 16000) -> AgentResult:
+    """Manual tool-use loop. Returns parsed JSON when `output_schema` is given."""
+    by_name = {t.name: t for t in tools}
+    messages: list[dict] = [{"role": "user", "content": user}]
+    output_config: dict[str, Any] = {"effort": choice.effort}
+    if output_schema:
+        output_config["format"] = {"type": "json_schema", "schema": output_schema}
+    for turn in range(1, max_turns + 1):
+        params: dict[str, Any] = {"model": choice.model, "max_tokens": max_tokens, "system": system,
+                                  "messages": messages, "output_config": output_config}
+        if tools:
+            params["tools"] = [t.spec() for t in tools]
+        resp = client.create(**params)
+        if cost_log is not None:
+            cost_log.add(task, getattr(resp, "model", choice.model), resp.usage)
+        messages.append({"role": "assistant", "content": [_block_to_param(b) for b in resp.content]})
+
+        if resp.stop_reason == "refusal":
+            return AgentResult(None, "refusal", turn, choice.model, refused=True, transcript=messages)
+        if resp.stop_reason == "pause_turn":
+            continue
+        if resp.stop_reason == "tool_use":
+            results = []
+            for b in resp.content:
+                if b.type != "tool_use":
+                    continue
+                tool = by_name.get(b.name)
+                try:
+                    if tool is None:
+                        raise KeyError(f"unknown tool {b.name}")
+                    out = tool.fn(**(b.input or {}))
+                    results.append({"type": "tool_result", "tool_use_id": b.id,
+                                    "content": out if isinstance(out, str) else json.dumps(out, default=str)})
+                except Exception as e:  # tool errors go back to the model, never crash the loop
+                    results.append({"type": "tool_result", "tool_use_id": b.id, "content": f"Error: {e}",
+                                    "is_error": True})
+            messages.append({"role": "user", "content": results})  # all results in one message
+            continue
+        text = "".join(b.text for b in resp.content if b.type == "text")
+        output: dict | str | None = text
+        if output_schema:
+            try:
+                output = json.loads(text)
+            except json.JSONDecodeError:
+                output = None
+        return AgentResult(output, resp.stop_reason, turn, choice.model, transcript=messages)
+    return AgentResult(None, "max_turns", max_turns, choice.model, transcript=messages)
