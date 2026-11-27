@@ -152,8 +152,21 @@ def attack(path: str = typer.Argument(..., help="Folder with Terraform code."),
         from agentsec.agents.llm import AnthropicClient
 
         client, tiers = AnthropicClient(), None
+    import threading
+
     out_dir = Path(out) / datetime.now().strftime("%Y%m%d-%H%M%S")
-    result = run_team(client, Path(path), KnowledgeGraph(), out_dir, tiers=tiers, max_fix=max_fix)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    live = (out_dir / "live.log").open("a", buffering=1)
+    lock = threading.Lock()
+
+    def log(msg: str) -> None:
+        line = f"[{datetime.now():%H:%M:%S}] {msg}"
+        with lock:
+            print(line, flush=True)
+            live.write(line + "\n")
+
+    log(f"Live log: {out_dir / 'live.log'}  model: {getattr(client, 'model_id', 'claude')}")
+    result = run_team(client, Path(path), KnowledgeGraph(), out_dir, tiers=tiers, max_fix=max_fix, log_fn=log)
     (out_dir / "report.md").write_text(render(result))
     c = result["cost"]
     typer.echo(f"\nDone. {len(result['paths'])} paths. Tokens {c['input_tokens']:,} in / {c['output_tokens']:,} out "

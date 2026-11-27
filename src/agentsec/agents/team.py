@@ -17,12 +17,20 @@ from pathlib import Path
 
 import hcl2
 
-from agentsec.agents.llm import CostLog, run_agent
+from agentsec.agents.llm import CostLog
+from agentsec.agents.llm import run_agent as _run_agent
 from agentsec.agents.router import Task, pick
 from agentsec.agents.tools import code_tools, knowledge_tools
 from agentsec.compliance.mapper import ComplianceMapper
 from agentsec.iac.checkov_runner import run_checkov
 from agentsec.iac.terraform import load_inventory
+
+_EVENT_SINK = None
+
+
+def run_agent(*args, **kwargs):
+    return _run_agent(*args, on_event=_EVENT_SINK, **kwargs)
+
 
 FRAME = ("You are part of an authorised security review of a Terraform repository owned by the requester. "
          "This is static analysis of code only: nothing is deployed or attacked for real. "
@@ -149,8 +157,10 @@ def _path_checks(path: dict, findings) -> set[str]:
 
 
 def run_team(client, root: Path, kg, out_dir: Path, tiers=None, max_fix: int = 4, workers: int = 3, log_fn=print) -> dict:
+    global _EVENT_SINK
     root = Path(root)
     out_dir.mkdir(parents=True, exist_ok=True)
+    _EVENT_SINK = log_fn
     cost = CostLog()
     inventory, findings = load_inventory(root), run_checkov(root)
     log_fn(f"Deterministic layer: {len(inventory)} resources, {len(findings)} scanner findings")

@@ -106,7 +106,8 @@ def _block_to_param(b: Any) -> dict:
 
 def run_agent(client: LLMClient, choice: ModelChoice, system: str, user: str, tools: list[Tool],
               *, task: str, output_schema: dict | None = None, max_turns: int = 20,
-              cost_log: CostLog | None = None, max_tokens: int = 16000) -> AgentResult:
+              cost_log: CostLog | None = None, max_tokens: int = 16000,
+              on_event: Callable[[str], None] | None = None) -> AgentResult:
     """Manual tool-use loop. Returns parsed JSON when `output_schema` is given.
 
     Providers without structured output (e.g. Bedrock Converse) get a `submit_result` tool whose input
@@ -135,6 +136,11 @@ def run_agent(client: LLMClient, choice: ModelChoice, system: str, user: str, to
         resp = client.create(**params)
         if cost_log is not None:
             cost_log.add(task, getattr(resp, "model", choice.model), resp.usage)
+        if on_event:
+            calls = [f"{b.name}({json.dumps(b.input, default=str)[:90]})" for b in resp.content if b.type == "tool_use"]
+            said = " ".join(b.text for b in resp.content if b.type == "text").strip().replace("\n", " ")[:120]
+            on_event(f"{task} turn {turn} [{resp.stop_reason}, {resp.usage.input_tokens}+{resp.usage.output_tokens} tok]"
+                     + (f" → {', '.join(calls)}" if calls else "") + (f" | {said}" if said and not calls else ""))
         messages.append({"role": "assistant", "content": [_block_to_param(b) for b in resp.content]})
 
         if resp.stop_reason == "refusal":
