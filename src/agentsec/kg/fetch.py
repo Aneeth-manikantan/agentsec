@@ -74,5 +74,15 @@ def fetch_all(force: bool = False, log=print) -> dict:
                 "fetched_at": datetime.now(UTC).isoformat(timespec="seconds"),
             }
             log(f"  {src.name:13} {len(resp.content) / 1e6:6.1f} MB")
+        sh_dir = SOURCES / "securityhub"
+        if force or not (sh_dir / "pci-standard.md").exists():
+            from agentsec.kg import securityhub
+
+            n = securityhub.fetch(sh_dir, client, log=log)
+            manifest["securityhub"] = {"url": securityhub.DOCS, "path": "securityhub/", "pages": n,
+                                       "licence": "AWS documentation (cite, do not redistribute)",
+                                       "fetched_at": datetime.now(UTC).isoformat(timespec="seconds")}
+        else:
+            log("  securityhub   cached")
     manifest_path.write_text(json.dumps(manifest, indent=2))
     return manifest

@@ -138,6 +138,16 @@ def build(db_path: Path = KG_DB, sources: Path = SOURCES, log=print) -> dict:
     stats["kev_version"] = kev_version
     stats["kev"] = len(kev_rows)
 
+    from agentsec.kg import securityhub
+
+    sh_controls, sh_reqs = securityhub.load(sources / "securityhub")
+    con.execute("create table securityhub_control(control_id varchar, title varchar, in_pci4 boolean)")
+    con.executemany("insert into securityhub_control values (?,?,?)", sh_controls)
+    con.execute("create table securityhub_requirement(control_id varchar, framework varchar, requirement_id varchar)")
+    con.executemany("insert into securityhub_requirement values (?,?,?)", sh_reqs)
+    stats["securityhub_controls_pci4"] = sum(1 for c in sh_controls if c[2])
+    stats["securityhub_pci_links"] = sum(1 for r in sh_reqs if r[1] == "PCI")
+
     # security-kg triples (CWE, CAPEC), materialised so the DB is self-contained.
     for name in ["cwe", "capec"]:
         p = sources / "securitykg" / f"{name}.parquet"

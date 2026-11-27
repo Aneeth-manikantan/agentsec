@@ -22,7 +22,7 @@ from agentsec.agents.llm import CostLog
 from agentsec.agents.llm import run_agent as _run_agent
 from agentsec.agents.router import Task, pick
 from agentsec.agents.tools import code_tools, knowledge_tools
-from agentsec.compliance.mapper import ComplianceMapper
+from agentsec.compliance.mapper import ComplianceMapper, req_level
 from agentsec.iac.checkov_runner import run_checkov
 from agentsec.iac.terraform import load_inventory
 
@@ -231,10 +231,7 @@ def repo_diff(original: Path, work: Path) -> list[str]:
     return diffs
 
 
-def _req_level(requirement_id: str) -> str:
-    """Prowler numbers PCI DSS testing items one level below the requirement (1.2.5.6 → 1.2.5)."""
-    parts = requirement_id.split(".")
-    return ".".join(parts[:3]) if len(parts) > 3 else requirement_id  # also A1.1.3.17 → A1.1.3
+_req_level = req_level  # kept for backwards compatibility
 
 
 def step_compliance(step: dict, findings_by_resource: dict[str, set[str]], mapper) -> dict:

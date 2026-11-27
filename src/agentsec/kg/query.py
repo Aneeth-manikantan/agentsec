@@ -69,6 +69,12 @@ class KnowledgeGraph:
             out[r["framework"]].append({k: r[k] for k in ("requirement_id", "requirement_name", "section")})
         return dict(out)
 
+    def securityhub_requirements(self, control_id: str) -> list[dict]:
+        """PCI DSS v4.0.1 (only if the control is in Security Hub's PCI standard) and CRI Profile requirements."""
+        return self._rows("""select r.framework, r.requirement_id, c.title from securityhub_requirement r
+            join securityhub_control c on c.control_id = r.control_id where r.control_id = ?
+            order by r.framework, r.requirement_id""", [control_id])
+
     def prowler_checks(self) -> set[str]:
         return {r["check_id"] for r in self._rows("select distinct check_id from prowler_requirement")}
 

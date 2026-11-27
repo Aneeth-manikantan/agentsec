@@ -8,6 +8,9 @@
 #   intersects  - they overlap but neither fully covers the other (e.g. CMK vs any KMS encryption)
 #   none        - no Prowler equivalent in the PCI DSS / DORA mappings; candidate for our own gap mapping
 #
+# `sh` / `sh_rel`: the equivalent AWS Security Hub control(s) in its PCI DSS v4.0.1 standard and their
+# relationship. A second, independent source: where Prowler and Security Hub agree, confidence is high.
+#
 # Status: every entry is an AI draft (drafted while building M2 against TerraGoat's AWS findings).
 # A human must review each entry and set `reviewed_by` before it is used as audit evidence.
 meta:
@@ -18,14 +21,14 @@ meta:
 
 crosswalk:
   # --- S3 ---
-  CKV2_AWS_6:   {prowler: [s3_bucket_level_public_access_block], rel: equal, why: Bucket-level public access block present}
+  CKV2_AWS_6:   {prowler: [s3_bucket_level_public_access_block], rel: equal, why: Bucket-level public access block present, sh: [S3.8], sh_rel: equal}
   CKV2_AWS_61:  {prowler: [s3_bucket_lifecycle_enabled], rel: equal, why: Lifecycle configuration present}
   CKV2_AWS_62:  {prowler: [s3_bucket_event_notifications_enabled], rel: equal, why: Event notifications configured}
-  CKV_AWS_18:   {prowler: [s3_bucket_server_access_logging_enabled], rel: equal, why: Server access logging}
+  CKV_AWS_18:   {prowler: [s3_bucket_server_access_logging_enabled], rel: equal, why: Server access logging, sh: [S3.9], sh_rel: equal}
   CKV_AWS_21:   {prowler: [s3_bucket_object_versioning], rel: equal, why: Versioning enabled}
   CKV_AWS_144:  {prowler: [s3_bucket_cross_region_replication], rel: equal, why: Cross-region replication}
-  CKV_AWS_145:  {prowler: [s3_bucket_kms_encryption], rel: equal, why: Default encryption with KMS}
-  CKV_AWS_186:  {prowler: [s3_bucket_kms_encryption], rel: intersects, why: Checkov requires a customer-managed key; Prowler accepts any KMS key}
+  CKV_AWS_145:  {prowler: [s3_bucket_kms_encryption], rel: equal, why: Default encryption with KMS, sh: [S3.17], sh_rel: equal}
+  CKV_AWS_186:  {prowler: [s3_bucket_kms_encryption], rel: intersects, why: Checkov requires a customer-managed key; Prowler accepts any KMS key, sh: [S3.17], sh_rel: intersects}
 
   # --- IAM (the attack-path core) ---
   CKV_AWS_286:  {prowler: [iam_policy_allows_privilege_escalation, iam_inline_policy_allows_privilege_escalation], rel: equal, why: Policy grants permissions that allow privilege escalation}
@@ -42,17 +45,17 @@ crosswalk:
   CKV2_AWS_41:  {prowler: [ec2_instance_profile_attached], rel: equal, why: IAM role attached to EC2 instance}
 
   # --- EC2 / EBS / network ---
-  CKV_AWS_79:   {prowler: [ec2_instance_imdsv2_enabled], rel: equal, why: IMDSv2 enforced (IMDSv1 disabled)}
+  CKV_AWS_79:   {prowler: [ec2_instance_imdsv2_enabled], rel: equal, why: IMDSv2 enforced (IMDSv1 disabled), sh: [EC2.8], sh_rel: equal}
   CKV_AWS_3:    {prowler: [ec2_ebs_volume_encryption], rel: equal, why: EBS volume encrypted}
   CKV_AWS_8:    {prowler: [ec2_ebs_volume_encryption], rel: intersects, why: Launch configuration / instance block devices encrypted}
   CKV2_AWS_2:   {prowler: [ec2_ebs_volume_encryption], rel: intersects, why: Only encrypted volumes attached}
   CKV_AWS_189:  {prowler: [ec2_ebs_volume_encryption], rel: intersects, why: Checkov requires a customer-managed key}
   CKV_AWS_126:  {prowler: [ec2_instance_detailed_monitoring_enabled], rel: equal, why: Detailed monitoring}
-  CKV_AWS_24:   {prowler: [ec2_securitygroup_allow_ingress_from_internet_to_tcp_port_22], rel: equal, why: SSH open to the internet}
+  CKV_AWS_24:   {prowler: [ec2_securitygroup_allow_ingress_from_internet_to_tcp_port_22], rel: equal, why: SSH open to the internet, sh: [EC2.13], sh_rel: equal}
   CKV_AWS_260:  {prowler: [ec2_securitygroup_allow_ingress_from_internet_to_any_port], rel: intersects, why: Port 80 open to the internet is one case of internet ingress}
   CKV2_AWS_12:  {prowler: [ec2_securitygroup_default_restrict_traffic], rel: equal, why: Default security group restricts all traffic}
   CKV2_AWS_11:  {prowler: [vpc_flow_logs_enabled], rel: equal, why: VPC flow logs}
-  CKV_AWS_130:  {prowler: [vpc_subnet_no_public_ip_by_default], rel: equal, why: Subnets do not assign public IPs by default}
+  CKV_AWS_130:  {prowler: [vpc_subnet_no_public_ip_by_default], rel: equal, why: Subnets do not assign public IPs by default, sh: [EC2.15], sh_rel: equal}
   CKV_AWS_46:   {prowler: [], rel: none, why: Secrets in EC2 user data; Prowler check not in PCI/DORA mappings}
   CKV_AWS_23:   {prowler: [], rel: none, why: Security group descriptions; hygiene only}
   CKV_AWS_382:  {prowler: [], rel: none, why: Unrestricted egress; no Prowler equivalent in the mappings}
@@ -60,21 +63,21 @@ crosswalk:
 
   # --- RDS ---
   CKV_AWS_16:   {prowler: [rds_instance_storage_encrypted], rel: equal, why: Encrypted at rest}
-  CKV_AWS_17:   {prowler: [rds_instance_no_public_access], rel: equal, why: Not publicly accessible}
+  CKV_AWS_17:   {prowler: [rds_instance_no_public_access], rel: equal, why: Not publicly accessible, sh: [RDS.2], sh_rel: equal}
   CKV_AWS_96:   {prowler: [rds_cluster_storage_encrypted], rel: equal, why: Aurora cluster encrypted at rest}
   CKV_AWS_327:  {prowler: [rds_cluster_storage_encrypted], rel: intersects, why: Checkov requires a customer-managed key}
   CKV2_AWS_69:  {prowler: [rds_instance_transport_encrypted], rel: equal, why: Encryption in transit}
   CKV_AWS_161:  {prowler: [rds_instance_iam_authentication_enabled], rel: equal, why: IAM database authentication}
   CKV_AWS_162:  {prowler: [rds_cluster_iam_authentication_enabled], rel: equal, why: IAM database authentication (cluster)}
-  CKV_AWS_129:  {prowler: [rds_instance_integration_cloudwatch_logs], rel: equal, why: Logs exported}
-  CKV_AWS_324:  {prowler: [rds_cluster_integration_cloudwatch_logs], rel: equal, why: Cluster log capture}
-  CKV_AWS_325:  {prowler: [rds_cluster_integration_cloudwatch_logs], rel: intersects, why: Audit logging is one of the exported log types}
+  CKV_AWS_129:  {prowler: [rds_instance_integration_cloudwatch_logs], rel: equal, why: Logs exported, sh: [RDS.9], sh_rel: equal}
+  CKV_AWS_324:  {prowler: [rds_cluster_integration_cloudwatch_logs], rel: equal, why: Cluster log capture, sh: [RDS.34], sh_rel: intersects}
+  CKV_AWS_325:  {prowler: [rds_cluster_integration_cloudwatch_logs], rel: intersects, why: Audit logging is one of the exported log types, sh: [RDS.34], sh_rel: equal}
   CKV_AWS_133:  {prowler: [rds_instance_backup_enabled], rel: equal, why: Backups enabled}
   CKV2_AWS_8:   {prowler: [rds_cluster_protected_by_backup_plan], rel: equal, why: AWS Backup plan}
   CKV_AWS_139:  {prowler: [rds_cluster_deletion_protection], rel: equal, why: Deletion protection (cluster)}
   CKV_AWS_293:  {prowler: [rds_instance_deletion_protection], rel: equal, why: Deletion protection (instance)}
   CKV_AWS_157:  {prowler: [rds_instance_multi_az], rel: equal, why: Multi-AZ}
-  CKV_AWS_226:  {prowler: [rds_instance_minor_version_upgrade_enabled], rel: equal, why: Automatic minor upgrades}
+  CKV_AWS_226:  {prowler: [rds_instance_minor_version_upgrade_enabled], rel: equal, why: Automatic minor upgrades, sh: [RDS.13], sh_rel: equal}
   CKV_AWS_326:  {prowler: [rds_cluster_backtrack_enabled], rel: equal, why: Aurora backtracking}
   CKV_AWS_118:  {prowler: [], rel: none, why: Enhanced monitoring; not in PCI/DORA mappings}
   CKV2_AWS_60:  {prowler: [], rel: none, why: Copy tags to snapshots; hygiene}
@@ -85,7 +88,7 @@ crosswalk:
   CKV_AWS_347:  {prowler: [neptune_cluster_storage_encrypted], rel: intersects, why: Checkov requires a customer-managed key}
   CKV_AWS_279:  {prowler: [neptune_cluster_snapshot_encrypted], rel: equal, why: Snapshot encrypted}
   CKV_AWS_280:  {prowler: [neptune_cluster_snapshot_encrypted], rel: intersects, why: Checkov requires a customer-managed key}
-  CKV_AWS_101:  {prowler: [neptune_cluster_integration_cloudwatch_logs], rel: equal, why: Logging enabled}
+  CKV_AWS_101:  {prowler: [neptune_cluster_integration_cloudwatch_logs], rel: equal, why: Logging enabled, sh: [Neptune.2], sh_rel: equal}
   CKV_AWS_359:  {prowler: [neptune_cluster_iam_authentication_enabled], rel: equal, why: IAM authentication}
   CKV_AWS_361:  {prowler: [neptune_cluster_backup_enabled], rel: equal, why: Automated backups}
   CKV2_AWS_58:  {prowler: [], rel: none, why: Deletion protection; no Neptune equivalent in the mappings}
@@ -94,23 +97,23 @@ crosswalk:
   # --- OpenSearch / Elasticsearch ---
   CKV_AWS_5:    {prowler: [opensearch_service_domains_encryption_at_rest_enabled], rel: equal, why: Encrypted at rest}
   CKV_AWS_247:  {prowler: [opensearch_service_domains_encryption_at_rest_enabled], rel: intersects, why: Checkov requires a customer-managed key}
-  CKV_AWS_228:  {prowler: [opensearch_service_domains_https_communications_enforced], rel: intersects, why: Up-to-date TLS policy overlaps with HTTPS enforcement}
+  CKV_AWS_228:  {prowler: [opensearch_service_domains_https_communications_enforced], rel: intersects, why: Up-to-date TLS policy overlaps with HTTPS enforcement, sh: [ES.8], sh_rel: equal}
   CKV2_AWS_52:  {prowler: [opensearch_service_domains_access_control_enabled], rel: equal, why: Fine-grained access control}
-  CKV_AWS_137:  {prowler: [opensearch_service_domains_not_publicly_accessible], rel: intersects, why: Inside a VPC is one way to be not public}
-  CKV_AWS_317:  {prowler: [opensearch_service_domains_audit_logging_enabled], rel: equal, why: Audit logging}
+  CKV_AWS_137:  {prowler: [opensearch_service_domains_not_publicly_accessible], rel: intersects, why: Inside a VPC is one way to be not public, sh: [ES.2], sh_rel: intersects}
+  CKV_AWS_317:  {prowler: [opensearch_service_domains_audit_logging_enabled], rel: equal, why: Audit logging, sh: [ES.5], sh_rel: equal}
   CKV_AWS_84:   {prowler: [opensearch_service_domains_cloudwatch_logging_enabled], rel: equal, why: Domain logging}
   CKV_AWS_248:  {prowler: [], rel: none, why: Default security group use; no equivalent}
   CKV2_AWS_59:  {prowler: [], rel: none, why: Dedicated master node; availability}
   CKV_AWS_318:  {prowler: [], rel: none, why: Three dedicated masters; availability}
 
   # --- EKS ---
-  CKV_AWS_39:   {prowler: [eks_cluster_not_publicly_accessible], rel: equal, why: Public endpoint disabled}
-  CKV_AWS_38:   {prowler: [eks_cluster_not_publicly_accessible], rel: intersects, why: Public endpoint restricted, not necessarily disabled}
-  CKV_AWS_37:   {prowler: [eks_control_plane_logging_all_types_enabled], rel: equal, why: Control plane logging, all types}
+  CKV_AWS_39:   {prowler: [eks_cluster_not_publicly_accessible], rel: equal, why: Public endpoint disabled, sh: [EKS.1], sh_rel: equal}
+  CKV_AWS_38:   {prowler: [eks_cluster_not_publicly_accessible], rel: intersects, why: Public endpoint restricted, not necessarily disabled, sh: [EKS.1], sh_rel: intersects}
+  CKV_AWS_37:   {prowler: [eks_control_plane_logging_all_types_enabled], rel: equal, why: Control plane logging, all types, sh: [EKS.8], sh_rel: intersects}
   CKV_AWS_58:   {prowler: [eks_cluster_kms_cmk_encryption_in_secrets_enabled], rel: equal, why: Secrets encryption}
 
   # --- ELB ---
-  CKV_AWS_376:  {prowler: [elb_ssl_listeners], rel: equal, why: Listener uses TLS/SSL}
+  CKV_AWS_376:  {prowler: [elb_ssl_listeners], rel: equal, why: Listener uses TLS/SSL, sh: [ELB.3], sh_rel: equal}
   CKV_AWS_127:  {prowler: [elb_ssl_listeners_use_acm_certificate], rel: equal, why: ACM certificates}
   CKV_AWS_92:   {prowler: [elb_logging_enabled], rel: equal, why: Access logging}
 
@@ -118,16 +121,16 @@ crosswalk:
   CKV_AWS_117:  {prowler: [awslambda_function_inside_vpc], rel: equal, why: Function inside a VPC}
   CKV_AWS_45:   {prowler: [], rel: none, why: Hard-coded secrets in Lambda environment; not in PCI/DORA mappings}
   CKV_AWS_173:  {prowler: [], rel: none, why: Environment variable encryption; not in the mappings}
-  CKV_AWS_363:  {prowler: [], rel: none, why: Deprecated runtime; not in the mappings}
+  CKV_AWS_363:  {prowler: [], rel: none, why: Deprecated runtime; not in the mappings, sh: [Lambda.2], sh_rel: equal}
   CKV_AWS_115:  {prowler: [], rel: none, why: Concurrency limit; availability}
   CKV_AWS_116:  {prowler: [], rel: none, why: Dead letter queue; reliability}
   CKV_AWS_272:  {prowler: [], rel: none, why: Code signing; no equivalent in the mappings}
   CKV_AWS_50:   {prowler: [], rel: none, why: X-Ray tracing; observability}
 
   # --- KMS / ECR / provider ---
-  CKV_AWS_7:    {prowler: [kms_cmk_rotation_enabled], rel: equal, why: Key rotation}
+  CKV_AWS_7:    {prowler: [kms_cmk_rotation_enabled], rel: equal, why: Key rotation, sh: [KMS.4], sh_rel: equal}
   CKV2_AWS_64:  {prowler: [], rel: none, why: Key policy defined; no equivalent}
-  CKV_AWS_163:  {prowler: [ecr_repositories_scan_images_on_push_enabled], rel: equal, why: Image scanning on push}
+  CKV_AWS_163:  {prowler: [ecr_repositories_scan_images_on_push_enabled], rel: equal, why: Image scanning on push, sh: [ECR.1], sh_rel: equal}
   CKV_AWS_136:  {prowler: [], rel: none, why: ECR KMS encryption; not in the mappings}
   CKV_AWS_51:   {prowler: [], rel: none, why: Immutable tags; not in the mappings}
   CKV_AWS_41:   {prowler: [], rel: none, why: Hard-coded AWS keys in provider block; code-only finding with no runtime equivalent}
