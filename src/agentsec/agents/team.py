@@ -24,7 +24,7 @@ from agentsec.agents.router import Task, pick
 from agentsec.agents.tools import code_tools, knowledge_tools
 from agentsec.compliance.mapper import ComplianceMapper, req_level
 from agentsec.iac.checkov_runner import run_checkov
-from agentsec.iac.context import context_for
+from agentsec.iac.context import context_for, reference_graph
 from agentsec.iac.terraform import load_inventory
 
 _EVENT_SINK = None
@@ -329,7 +329,59 @@ def fix_path(client, path: dict, root: Path, kg, findings, cost, tiers=None, max
 
 
 # Share of the token budget each phase may use, cumulatively. Attackers cannot starve the later phases.
-PHASE_SHARE = {"attack": 0.45, "skeptic": 0.70, "fix": 1.0}
+PHASE_SHARE = {"attack": 0.42, "skeptic": 0.64, "chain": 0.74, "fix": 1.0}
+
+
+def _path_resources(p: dict) -> set[str]:
+    return {s.get("resource", "").removeprefix("data.") for s in p.get("steps", [])} - {""}
+
+
+def chain_groups(confirmed: list[dict], graph: dict[str, set[str]], max_groups: int = 3) -> list[list[dict]]:
+    """Connected groups of confirmed paths: two paths connect when they share a resource or one of
+    them references a resource of the other (one hop in the Terraform reference graph)."""
+    from agentsec.iac.context import neighbours
+
+    reach = [(_path_resources(p) | neighbours(graph, _path_resources(p))) for p in confirmed]
+    parent = list(range(len(confirmed)))
+
+    def find(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    for i in range(len(confirmed)):
+        for j in range(i + 1, len(confirmed)):
+            if reach[i] & _path_resources(confirmed[j]) or reach[j] & _path_resources(confirmed[i]):
+                parent[find(i)] = find(j)
+    comps: dict[int, list[dict]] = {}
+    for i, p in enumerate(confirmed):
+        comps.setdefault(find(i), []).append(p)
+    groups = [g for g in comps.values() if len(g) >= 2]
+    groups.sort(key=lambda g: -len(set().union(*(_path_resources(p) for p in g))))
+    return groups[:max_groups]
+
+
+def chainer(client, group: list[dict], root: Path, inventory, tools, log, tiers=None) -> dict | None:
+    """Join connected confirmed paths into one longer route, if the code supports it."""
+    system = (f"{FRAME}\nYou are a chaining agent. You get several attack paths that other agents already confirmed. "
+              "They touch connected resources. Decide whether they form ONE longer route an attacker could follow "
+              "end to end, for example: leaked credentials in one place → the identity they belong to → what that "
+              "identity can reach → credentials or data found there. If they do, return exactly one path with the "
+              "steps in attack order (reuse and renumber the existing steps, add only steps the code supports). "
+              "If they do not join up, return an empty list.")
+    resources = set().union(*(_path_resources(p) for p in group))
+    brief = [{k: p[k] for k in ("id", "title", "goal", "entry_point", "steps")} for p in group]
+    user = (f"Confirmed paths:\n{json.dumps(brief, indent=1)}"
+            f"\n\nCode around them:\n{context_for(root, inventory, resources)}")
+    res = run_agent(client, pick(Task.CHAIN_ATTACK, tiers=tiers), system, user, tools, task="chainer",
+                    output_schema=ATTACK_SCHEMA, cost_log=log, max_turns=12)
+    found = (res.output or {}).get("paths", []) if isinstance(res.output, dict) else []
+    if not found:
+        return None
+    p = found[0]
+    p["found_by"] = "chain:" + "+".join(g["id"] for g in group)
+    return p
 
 
 def _share(token_budget: int | None, phase: str, agents: int, used: int = 0) -> int | None:
@@ -379,6 +431,30 @@ def run_team(client, root: Path, kg, out_dir: Path, tiers=None, max_fix: int = 4
                        key=lambda p: -float(p["skeptic"].get("confidence") or 0))
     log_fn(f"Sceptics confirmed {len(confirmed)}, rejected {sum(p['skeptic'].get('verdict') == 'rejected' for p in paths)}, "
            f"uncertain {sum(p['skeptic'].get('verdict') == 'uncertain' for p in paths)}")
+
+    # Chaining: confirmed paths that share a resource, or sit one reference apart (a leaked access key and
+    # the user it belongs to), are often pieces of one longer route. A chainer joins them; a sceptic checks it.
+    groups = chain_groups(confirmed, reference_graph(root, inventory))
+    if groups:
+        phase("chain")
+        log_fn(f"Chaining: {len(groups)} group(s) of connected confirmed paths: "
+               + "; ".join("+".join(p["id"] for p in g) for g in groups))
+        each = _share(token_budget, "chain", 2 * len(groups), cost.used_tokens)
+        with ThreadPoolExecutor(workers) as pool:
+            chained = list(pool.map(lambda g: _with_budget(each, chainer, client, g, root, inventory, tools, cost,
+                                                           tiers), groups))
+        new = [c for c in chained if c]
+        for i, c in enumerate(new, 1):
+            c["id"] = f"CH-{i:02d}"
+        with ThreadPoolExecutor(workers) as pool:
+            verdicts = list(pool.map(lambda p: _with_budget(each, skeptic, client, p, tools, cost, tiers, root), new))
+        for c, v in zip(new, verdicts, strict=True):
+            c["skeptic"] = v
+        paths += new
+        ok = [c for c in new if c["skeptic"].get("verdict") == "confirmed"]
+        log_fn(f"Chainer proposed {len(new)} chained path(s); sceptics confirmed {len(ok)}")
+        # A confirmed chain is the fuller route: fix it first, ahead of its pieces.
+        confirmed = ok + confirmed
 
     to_fix = confirmed[:max_fix]
     phase("fix")
