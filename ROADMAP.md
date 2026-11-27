@@ -24,6 +24,16 @@ Milestones M0–M4 are built, and a first cut of the agent team runs end to end 
 4. **Input tokens dominate.** Each agent resends its whole conversation every turn. Tool output needs to be smaller.
 5. **The privilege-escalation → PCI DSS gap is real**, exactly as the feasibility check predicted.
 
+## Progress log
+
+| Date | Item | State |
+| --- | --- | --- |
+| 28 Nov | A1 per-step compliance from cited, scanner-confirmed checks, aggregated to PCI DSS requirement level | Done |
+| 28 Nov | A2 defender ↔ re-attack loop, up to 3 rounds with feedback, whitespace-tolerant edits | Done |
+| 28 Nov | Token budget (`--token-budget` / `AGENTSEC_TOKEN_BUDGET`): per-agent allowances checked before each call, graceful hand-in | Done. The first budgeted run (150k) overshot by 13% and starved sceptics and defenders; fixed in `dc85260`, not yet re-run |
+
+**Budgeted run, 150k (`out/team/20261128-001328/`):** 7 paths, 3 confirmed, 2 fixed and blocked on re-attack, 1 stopped by the budget. Compliance per path dropped from up to 97 links to requirement-level lists. Sceptic and defender quality was low in this run, because the attackers used about 92% of the budget.
+
 ## Phase A: Make the agent team reliable
 
 | # | Task | Done when |
