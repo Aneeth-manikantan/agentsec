@@ -1,0 +1,749 @@
+meta:
+  method: NIST IR 8477 set-theory relationship mapping
+  drafted_by: qwen.qwen3-235b-a22b-2507-v1:0
+  updated: '2026-11-27'
+  note: AI drafts. Each link counts as low confidence until a human accepts it with `agentsec review`.
+gaps:
+  CKV2_AWS_12:
+    name: Ensure the default security group of every VPC restricts all traffic
+    links:
+    - framework: PCI
+      requirement: 1.4.1
+      rel: subset_of
+      why: The check ensures the default security group restricts all traffic, which supports controlling network connections
+        between trusted and untrusted networks by preventing permissive default rules.
+      confidence: 0.9
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+    - framework: PCI
+      requirement: 1.3.1
+      rel: subset_of
+      why: Restricting all traffic in the default security group helps enforce restricted network access to and from the cardholder
+        data environment by minimizing exposure.
+      confidence: 0.85
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+  CKV2_AWS_58:
+    name: Ensure AWS Neptune cluster deletion protection is enabled
+    links:
+    - framework: DORA
+      requirement: DORA-Art11
+      rel: subset_of
+      why: Enabling deletion protection on Neptune clusters supports incident response and recovery by preventing accidental
+        or malicious deletion of critical data stores.
+      confidence: 0.8
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+  CKV2_AWS_59:
+    name: Ensure ElasticSearch/OpenSearch has dedicated master node enabled
+    links:
+    - framework: DORA
+      requirement: DORA-Art7
+      rel: subset_of
+      why: Ensuring dedicated master nodes in ElasticSearch/OpenSearch improves the resilience and availability of ICT systems,
+        aligning with robust system design principles.
+      confidence: 0.85
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+  CKV2_AWS_60:
+    name: Ensure RDS instance with copy tags to snapshots is enabled
+    links:
+    - framework: PCI
+      requirement: 3.7.1
+      rel: subset_of
+      why: Copying tags to RDS snapshots supports key management processes by preserving metadata needed for cryptographic
+        key lifecycle management and data classification.
+      confidence: 0.75
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+  CKV2_AWS_64:
+    name: Ensure KMS key Policy is defined
+    links:
+    - framework: PCI
+      requirement: 3.7.1
+      rel: subset_of
+      why: Defining a KMS key policy ensures proper governance of cryptographic key usage, access, and management, which is
+        required for secure key management processes.
+      confidence: 0.95
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+  CKV2_AWS_69:
+    name: Ensure AWS RDS database instance configured with encryption in transit
+    links:
+    - framework: PCI
+      requirement: 4.2.1
+      rel: subset_of
+      why: Enforcing encryption in transit for RDS instances directly supports protecting PAN during transmission over open,
+        public networks.
+      confidence: 0.95
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+  CKV_AWS_109:
+    name: Ensure IAM policies does not allow permissions management / resource exposure without constraints
+    links:
+    - framework: PCI
+      requirement: 7.2.1
+      rel: subset_of
+      why: This check ensures IAM policies do not allow unrestricted permissions management, which supports the requirement
+        to define and assign appropriate access to system components and data. It specifically addresses excessive privilege
+        risks within access control.
+      confidence: 0.9
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+    - framework: PCI
+      requirement: 7.3.1
+      rel: subset_of
+      why: By preventing unconstrained permissions management, the check supports managing access via access control systems,
+        particularly IAM as a logical access control mechanism.
+      confidence: 0.85
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+    - framework: DORA
+      requirement: DORA-Art6
+      rel: subset_of
+      why: Preventing overly permissive IAM policies contributes to an effective ICT risk management framework by reducing
+        the risk of privilege escalation and unauthorized access.
+      confidence: 0.8
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+  CKV_AWS_111:
+    name: Ensure IAM policies does not allow write access without constraints
+    links:
+    - framework: PCI
+      requirement: 7.2.1
+      rel: subset_of
+      why: Restricting unconstrained write access ensures that privileges are appropriately defined and assigned, aligning
+        with the principle of least privilege for access to system components and data.
+      confidence: 0.9
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+    - framework: PCI
+      requirement: 7.3.1
+      rel: subset_of
+      why: Limiting unconstrained write access supports the use of access control systems to enforce authorized modifications
+        to system components.
+      confidence: 0.85
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+    - framework: DORA
+      requirement: DORA-Art6
+      rel: subset_of
+      why: Avoiding unconstrained write access reduces ICT risks by ensuring that changes to resources are controlled and
+        aligned with risk management policies.
+      confidence: 0.8
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+  CKV_AWS_115:
+    name: Ensure that AWS Lambda function is configured for function-level concurrent execution limit
+    links:
+    - framework: DORA
+      requirement: DORA-Art9
+      rel: subset_of
+      why: Configuring a concurrent execution limit for Lambda functions helps protect against resource exhaustion and denial-of-service
+        conditions, supporting protection and prevention controls.
+      confidence: 0.85
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+    - framework: PCI
+      requirement: 10.7.1
+      rel: subset_of
+      why: Enforcing execution limits on Lambda functions helps detect and respond to failures or anomalies in critical functions
+        by preventing uncontrolled scaling that could mask or cause outages.
+      confidence: 0.8
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+  CKV_AWS_116:
+    name: Ensure that AWS Lambda function is configured for a Dead Letter Queue(DLQ)
+    links:
+    - framework: DORA
+      requirement: DORA-Art11
+      rel: subset_of
+      why: Configuring a Dead Letter Queue (DLQ) enables capture and recovery of failed invocations, supporting response and
+        recovery processes for disrupted services.
+      confidence: 0.9
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+    - framework: PCI
+      requirement: 10.7.1
+      rel: subset_of
+      why: DLQs help detect and report failures in critical security functions (e.g., Lambda-based controls), enabling prompt
+        response to processing interruptions.
+      confidence: 0.85
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+  CKV_AWS_118:
+    name: Ensure that enhanced monitoring is enabled for Amazon RDS instances
+    links:
+    - framework: PCI
+      requirement: 10.2.1
+      rel: subset_of
+      why: Enhanced monitoring for RDS enables detailed logging of database activity, supporting detection of anomalies and
+        forensic analysis as required by audit logging controls.
+      confidence: 0.9
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+    - framework: DORA
+      requirement: DORA-Art8
+      rel: subset_of
+      why: Enhanced RDS monitoring improves the ability to identify ICT system anomalies and potential threats through richer
+        telemetry and performance data.
+      confidence: 0.85
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+  CKV_AWS_135:
+    name: Ensure that EC2 is EBS optimized
+    links:
+    - framework: DORA
+      requirement: DORA-Art7
+      rel: subset_of
+      why: EBS-optimized EC2 instances improve I/O performance and isolation, contributing to the reliability and performance
+        of ICT systems under load.
+      confidence: 0.8
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+    - framework: PCI
+      requirement: 10.2.1
+      rel: subset_of
+      why: EBS optimization supports consistent system performance and logging capabilities by reducing I/O contention, which
+        can impact audit log generation and collection.
+      confidence: 0.75
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+  CKV_AWS_136:
+    name: Ensure that ECR repositories are encrypted using KMS
+    links:
+    - framework: PCI
+      requirement: 3.6.1
+      rel: subset_of
+      why: Encrypting ECR repositories using KMS ensures cryptographic protection of stored account data, which supports securing
+        cryptographic keys used to protect stored account data.
+      confidence: 0.85
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+    - framework: DORA
+      requirement: DORA-Art9
+      rel: subset_of
+      why: Encryption of container images in ECR is a preventive measure that protects data at rest, aligning with DORA's
+        requirement for protection and prevention controls.
+      confidence: 0.8
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+  CKV_AWS_139:
+    name: Ensure that RDS clusters have deletion protection enabled
+    links:
+    - framework: PCI
+      requirement: 10.7.1
+      rel: subset_of
+      why: Enabling deletion protection on RDS clusters helps detect and respond to unauthorized or accidental deletion attempts,
+        contributing to prompt detection and response to failures of critical systems.
+      confidence: 0.75
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+    - framework: DORA
+      requirement: DORA-Art11
+      rel: subset_of
+      why: Deletion protection supports response and recovery by preventing unintended loss of critical database resources,
+        aiding in system resilience.
+      confidence: 0.8
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+  CKV_AWS_144:
+    name: Ensure that S3 bucket has cross-region replication enabled
+    links:
+    - framework: DORA
+      requirement: DORA-Art12
+      rel: subset_of
+      why: Cross-region replication of S3 buckets supports backup and recovery procedures by maintaining replicated copies
+        of data across regions for disaster recovery purposes.
+      confidence: 0.9
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+  CKV_AWS_157:
+    name: Ensure that RDS instances have Multi-AZ enabled
+    links:
+    - framework: PCI
+      requirement: 10.7.1
+      rel: subset_of
+      why: Multi-AZ deployment for RDS instances increases availability and helps detect and respond to failures in the primary
+        zone, supporting prompt incident response for critical systems.
+      confidence: 0.8
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+    - framework: DORA
+      requirement: DORA-Art11
+      rel: subset_of
+      why: Multi-AZ enables automatic failover during outages, supporting response and recovery objectives by maintaining
+        service continuity.
+      confidence: 0.85
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+  CKV_AWS_173:
+    name: Check encryption settings for Lambda environmental variable
+    links:
+    - framework: PCI
+      requirement: 3.6.1
+      rel: subset_of
+      why: Encrypting Lambda environment variables protects sensitive data at rest, which supports the secure management of
+        cryptographic keys used to protect stored account data.
+      confidence: 0.8
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+    - framework: DORA
+      requirement: DORA-Art9
+      rel: subset_of
+      why: Encryption of environment variables is a preventive control that protects sensitive configuration data, aligning
+        with DORA's protection and prevention requirements.
+      confidence: 0.75
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+  CKV_AWS_23:
+    name: Ensure every security group and rule has a description
+    links:
+    - framework: PCI
+      requirement: 1.2.5
+      rel: subset_of
+      why: Requiring descriptions for security group rules supports proper configuration and maintenance of network security
+        controls by improving auditability and clarity.
+      confidence: 0.85
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+    - framework: DORA
+      requirement: DORA-Art8
+      rel: subset_of
+      why: Descriptive security group rules aid in the identification and understanding of network access controls, supporting
+        accurate incident analysis and response.
+      confidence: 0.8
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+  CKV_AWS_248:
+    name: Ensure that Elasticsearch is not using the default Security Group
+    links:
+    - framework: PCI
+      requirement: 1.4.1
+      rel: subset_of
+      why: Ensuring Elasticsearch is not using the default security group enforces controlled network connections between
+        trusted and untrusted networks, as default security groups often allow broad access. This check supports the broader
+        requirement to control such connections.
+      confidence: 0.9
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+    - framework: DORA
+      requirement: DORA-Art9
+      rel: subset_of
+      why: Preventing use of the default security group on Elasticsearch contributes to protection and prevention of unauthorized
+        access, aligning with DORA's requirement for protective measures in ICT systems.
+      confidence: 0.85
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+  CKV_AWS_272:
+    name: Ensure AWS Lambda function is configured to validate code-signing
+    links:
+    - framework: PCI
+      requirement: 2.2.5
+      rel: subset_of
+      why: Configuring Lambda functions to validate code-signing ensures secure configuration and management of system components
+        by preventing execution of unsigned or unauthorized code.
+      confidence: 0.9
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+    - framework: DORA
+      requirement: DORA-Art9
+      rel: subset_of
+      why: Code-signing validation in Lambda functions strengthens protection against unauthorized or tampered code execution,
+        supporting DORA's requirement for preventive controls.
+      confidence: 0.9
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+  CKV_AWS_273:
+    name: Ensure access is controlled through SSO and not AWS IAM defined users
+    links:
+    - framework: PCI
+      requirement: 8.2.1
+      rel: subset_of
+      why: Enforcing SSO for access management ensures user identification and accounts are strictly managed throughout the
+        account lifecycle, reducing reliance on less governed IAM users.
+      confidence: 0.95
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+    - framework: DORA
+      requirement: DORA-Art5
+      rel: subset_of
+      why: Controlling access via SSO supports strong governance and organizational control over user access, aligning with
+        DORA's governance requirements.
+      confidence: 0.85
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+  CKV_AWS_283:
+    name: Ensure no IAM policies documents allow ALL or any AWS principal permissions to the resource
+    links:
+    - framework: PCI
+      requirement: 7.2.1
+      rel: subset_of
+      why: Preventing IAM policies from allowing ALL or any principal access ensures that access to system components and
+        data is appropriately restricted and defined.
+      confidence: 0.95
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+    - framework: DORA
+      requirement: DORA-Art9
+      rel: subset_of
+      why: Blocking overly permissive IAM policies reduces the risk of unauthorized access, supporting DORA's requirement
+        for protective controls.
+      confidence: 0.9
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+  CKV_AWS_286:
+    name: Ensure IAM policies does not allow privilege escalation
+    links:
+    - framework: PCI
+      requirement: 7.2.1
+      rel: subset_of
+      why: Preventing privilege escalation in IAM policies ensures that access rights are not inappropriately elevated, maintaining
+        appropriate access definitions.
+      confidence: 0.95
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+    - framework: DORA
+      requirement: DORA-Art9
+      rel: subset_of
+      why: Mitigating privilege escalation strengthens preventive controls by reducing the attack surface from compromised
+        or misconfigured identities.
+      confidence: 0.9
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+  CKV_AWS_287:
+    name: Ensure IAM policies does not allow credentials exposure
+    links:
+    - framework: PCI
+      requirement: 8.6.3
+      rel: subset_of
+      why: Preventing IAM policies from allowing credentials exposure ensures strict management of application and system
+        accounts and their authentication factors.
+      confidence: 0.95
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+    - framework: DORA
+      requirement: DORA-Art9
+      rel: subset_of
+      why: Avoiding credential exposure in IAM policies supports protective measures by reducing the risk of unauthorized
+        access via leaked credentials.
+      confidence: 0.9
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+  CKV_AWS_288:
+    name: Ensure IAM policies does not allow data exfiltration
+    links:
+    - framework: PCI
+      requirement: 7.2.1
+      rel: subset_of
+      why: Preventing IAM policies from allowing data exfiltration ensures that access to cardholder data is restricted to
+        authorized users, supporting the principle of least privilege defined in access control policies.
+      confidence: 0.9
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+    - framework: DORA
+      requirement: DORA-Art9
+      rel: subset_of
+      why: Preventing data exfiltration through IAM policies supports protection mechanisms against unauthorized data access
+        and transfer, aligning with DORA's requirement for preventive controls.
+      confidence: 0.9
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+  CKV_AWS_289:
+    name: Ensure IAM policies does not allow permissions management / resource exposure without constraints
+    links:
+    - framework: PCI
+      requirement: 7.2.1
+      rel: subset_of
+      why: Restricting unconstrained permissions management in IAM policies enforces least privilege and prevents unauthorized
+        elevation of access rights to system components and data.
+      confidence: 0.95
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+    - framework: DORA
+      requirement: DORA-Art9
+      rel: subset_of
+      why: Limiting unconstrained changes to permissions reduces the risk of unauthorized resource exposure, contributing
+        to preventive security controls under DORA.
+      confidence: 0.9
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+  CKV_AWS_290:
+    name: Ensure IAM policies does not allow write access without constraints
+    links:
+    - framework: PCI
+      requirement: 7.2.1
+      rel: subset_of
+      why: Ensuring write access is constrained in IAM policies supports the principle of least privilege by preventing excessive
+        permissions that could lead to unauthorized modifications of system components or data.
+      confidence: 0.9
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+    - framework: DORA
+      requirement: DORA-Art9
+      rel: subset_of
+      why: Constraining write access in IAM policies helps prevent unauthorized changes to critical systems, which is a core
+        aspect of protective controls required by DORA.
+      confidence: 0.9
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+  CKV_AWS_293:
+    name: Ensure that AWS database instances have deletion protection enabled
+    links:
+    - framework: PCI
+      requirement: 10.7.1
+      rel: subset_of
+      why: Enabling deletion protection on database instances helps detect and respond to unauthorized deletion attempts,
+        which constitutes a failure of a critical security control.
+      confidence: 0.85
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+    - framework: DORA
+      requirement: DORA-Art11
+      rel: subset_of
+      why: Deletion protection supports recovery by preventing accidental or malicious destruction of critical data stores,
+        contributing to incident response and system resilience.
+      confidence: 0.8
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+  CKV_AWS_313:
+    name: Ensure RDS cluster configured to copy tags to snapshots
+    links:
+    - framework: PCI
+      requirement: 10.5.1
+      rel: subset_of
+      why: Copying tags to RDS snapshots supports audit log history retention and traceability by ensuring metadata consistency
+        across backups used for analysis.
+      confidence: 0.8
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+  CKV_AWS_318:
+    name: Ensure Elasticsearch domains are configured with at least three dedicated master nodes for HA
+    links:
+    - framework: DORA
+      requirement: DORA-Art12
+      rel: subset_of
+      why: Configuring at least three dedicated master nodes ensures high availability and supports reliable restoration and
+        recovery of Elasticsearch domains during incidents.
+      confidence: 0.85
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+  CKV_AWS_326:
+    name: Ensure that RDS Aurora Clusters have backtracking enabled
+    links:
+    - framework: DORA
+      requirement: DORA-Art12
+      rel: subset_of
+      why: Enabling backtracking on RDS Aurora Clusters supports point-in-time recovery capabilities, which contributes to
+        backup and recovery procedures required under DORA Article 12.
+      confidence: 0.9
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+  CKV_AWS_355:
+    name: Ensure no IAM policies documents allow "*" as a statement's resource for restrictable actions
+    links:
+    - framework: PCI
+      requirement: 7.2.1
+      rel: subset_of
+      why: Preventing IAM policies from allowing '*' as a resource enforces least privilege access, which supports the requirement
+        to define and assign appropriate access to system components and data.
+      confidence: 0.95
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+    - framework: DORA
+      requirement: DORA-Art9
+      rel: subset_of
+      why: Restricting overly permissive IAM policies reduces the risk of unauthorized access, aligning with protection and
+        prevention measures under DORA Article 9.
+      confidence: 0.9
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+  CKV_AWS_356:
+    name: Ensure no IAM policies documents allow "*" as a statement's resource for restrictable actions
+    links:
+    - framework: PCI
+      requirement: 7.2.1
+      rel: subset_of
+      why: Like CKV_AWS_355, this check prevents overly broad IAM permissions, supporting the principle of appropriately defined
+        and assigned access to systems and data.
+      confidence: 0.95
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+    - framework: DORA
+      requirement: DORA-Art9
+      rel: subset_of
+      why: Avoiding unrestricted IAM policies strengthens access controls, contributing to DORA's protection and prevention
+        objectives.
+      confidence: 0.9
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+  CKV_AWS_362:
+    name: Neptune DB clusters should be configured to copy tags to snapshots
+    links: []
+  CKV_AWS_382:
+    name: Ensure no security groups allow egress from 0.0.0.0:0 to port -1
+    links:
+    - framework: PCI
+      requirement: 1.3.1
+      rel: subset_of
+      why: Blocking unrestricted egress from security groups helps restrict network access to and from the cardholder data
+        environment, as required by PCI DSS 1.3.1.
+      confidence: 0.9
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+    - framework: DORA
+      requirement: DORA-Art9
+      rel: subset_of
+      why: Limiting unrestricted network egress reduces attack surface and supports DORA's protection and prevention requirements.
+      confidence: 0.85
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+  CKV_AWS_41:
+    name: Ensure no hard coded AWS access key and secret key exists in provider
+    links:
+    - framework: PCI
+      requirement: 8.6.3
+      rel: subset_of
+      why: Preventing hardcoded AWS credentials in Terraform ensures that application and system account authentication factors
+        are strictly managed, as required by PCI DSS 8.6.3.
+      confidence: 0.95
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+    - framework: DORA
+      requirement: DORA-Art6
+      rel: subset_of
+      why: Hardcoded secrets increase ICT risk; avoiding them supports a robust ICT risk management framework under DORA Article
+        6.
+      confidence: 0.9
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+  CKV_AWS_45:
+    name: Ensure no hard-coded secrets exist in lambda environment
+    links:
+    - framework: PCI
+      requirement: 8.6.2
+      rel: equal
+      why: The check ensures that secrets are not passed as environment variables to containers, which directly aligns with
+        PCI requirement 8.6.2 that prohibits passing secrets as container environment variables.
+      confidence: 1.0
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+  CKV_AWS_46:
+    name: Ensure no hard-coded secrets exist in EC2 user data
+    links:
+    - framework: PCI
+      requirement: 8.6.2
+      rel: subset_of
+      why: Hard-coded secrets in EC2 user data represent a subset of the broader concern addressed by PCI 8.6.2, which prohibits
+        passing secrets via environment variables; user data can include such configurations, so this check provides partial
+        evidence.
+      confidence: 0.9
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+  CKV_AWS_50:
+    name: X-Ray tracing is enabled for Lambda
+    links:
+    - framework: DORA
+      requirement: DORA-Art10
+      rel: subset_of
+      why: Enabling X-Ray tracing improves observability and supports anomaly detection, which contributes to the detection
+        capabilities required under DORA Article 10, though it is only one component of a full detection system.
+      confidence: 0.85
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+    - framework: PCI
+      requirement: 10.2.1
+      rel: subset_of
+      why: X-Ray tracing generates audit logs that can support detection of suspicious activity, thus partially fulfilling
+        PCI 10.2.1's requirement to implement audit logs for anomaly detection.
+      confidence: 0.8
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+  CKV_AWS_51:
+    name: Ensure ECR Image Tags are immutable
+    links:
+    - framework: DORA
+      requirement: DORA-Art9
+      rel: subset_of
+      why: Immutable image tags prevent unauthorized changes to container images, supporting protection and prevention objectives
+        in DORA Article 9 by ensuring integrity of deployed artifacts.
+      confidence: 0.9
+      status: draft
+      reviewed_by: null
+      reviewed_on: null
+    - framework: PCI
+      requirement: 11.5.1
+      rel: subset_of
+      why: Immutable tags help detect and prevent unauthorized changes to container images, which supports PCI 11.5.1's requirement
+        to detect unexpected file changes, though they do not cover all change detection mechanisms.
+      confidence: 0.85
+      status: draft
+      reviewed_by: null
+      reviewed_on: null

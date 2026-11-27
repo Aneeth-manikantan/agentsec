@@ -183,5 +183,54 @@ def attack(path: str = typer.Argument(..., help="Folder with Terraform code."),
                f"in {len(c['entries'])} calls.\nReport: {out_dir / 'report.md'}")
 
 
+def _client(provider: str):
+    from agentsec.agents.router import single_model_tiers
+
+    if provider == "bedrock":
+        from agentsec.agents.bedrock import BedrockConverseClient
+
+        c = BedrockConverseClient()
+        return c, single_model_tiers(c.model_id)
+    from agentsec.agents.llm import AnthropicClient
+
+    return AnthropicClient(), None
+
+
+@app.command("map-gaps")
+def map_gaps(scan_json: str = typer.Argument("out/scan.json", help="Output of `agentsec scan`."),
+             provider: str = typer.Option("bedrock", help="bedrock (model from .env) or anthropic."),
+             token_budget: int = typer.Option(100000, help="Hard cap on tokens for this command."),
+             only_missing_pci: bool = typer.Option(True, help="Map checks that have no PCI DSS link yet.")):
+    """Draft NIST IR 8477 compliance links for checks without one (written to mappings/gap_mapping.yaml)."""
+    from pathlib import Path
+
+    from agentsec.agents.llm import CostLog
+    from agentsec.compliance import gap_agent
+    from agentsec.compliance.mapper import ComplianceMapper
+    from agentsec.kg.query import KnowledgeGraph
+
+    data = json.loads(Path(scan_json).read_text())
+    names = {f["check_id"]: {"name": f["check_name"], "guideline": f.get("guideline") or ""} for f in data["findings"]}
+    kg = KnowledgeGraph()
+    mapper = ComplianceMapper(kg)
+    reviewed = gap_agent.load_gap_file()["gaps"]
+    todo = {}
+    for cid, info in sorted(names.items()):
+        has_pci = any(link.framework.startswith("PCI") for link in mapper.map_check(cid).links
+                      if link.review_status == "reviewed" or "agentsec_draft" not in link.sources)
+        already = any(link.get("status") != "draft" for link in (reviewed.get(cid) or {}).get("links", []))
+        if (not has_pci or not only_missing_pci) and not already:
+            todo[cid] = info
+    typer.echo(f"{len(todo)} checks to map: {', '.join(todo)}")
+    client, tiers = _client(provider)
+    cost = CostLog(budget_tokens=token_budget)
+    drafts = gap_agent.draft(client, kg, todo, tiers=tiers, cost_log=cost, log_fn=typer.echo)
+    gap_agent.save(drafts, {c: i["name"] for c, i in todo.items()}, getattr(client, "model_id", "claude"))
+    n = sum(len(v) for v in drafts.values())
+    typer.echo(f"\n{n} draft links for {sum(1 for v in drafts.values() if v)} of {len(todo)} checks → "
+               f"{gap_agent.GAP_FILE}\nTokens used: {cost.used_tokens:,} (budget {token_budget:,}). "
+               "Review them with `agentsec review`.")
+
+
 if __name__ == "__main__":
     app()
