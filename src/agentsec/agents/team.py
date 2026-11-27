@@ -103,12 +103,31 @@ def attacker(client, focus: str, inventory, findings, tools, log, tiers=None, ma
     return paths
 
 
-def skeptic(client, path: dict, tools, log, tiers=None) -> dict:
+def cited_code(root: Path, path: dict, max_lines: int = 60) -> str:
+    """The code each step cites, pasted into the prompt so a reviewer can judge it without tool calls."""
+    root = Path(root).resolve()
+    blocks = []
+    for s in sorted(path.get("steps", []), key=lambda s: s.get("order", 0)):
+        f = (root / str(s.get("file", ""))).resolve()
+        if root not in f.parents or not f.is_file():
+            blocks.append(f"Step {s.get('order')}: cited file `{s.get('file')}` does not exist")
+            continue
+        lines = f.read_text(errors="replace").splitlines()
+        a = max(1, int(s.get("start_line") or 1))
+        b = min(len(lines), int(s.get("end_line") or a), a + max_lines - 1)
+        body = "\n".join(f"{i}: {lines[i - 1]}" for i in range(a, b + 1)) if a <= len(lines) else "(lines out of range)"
+        blocks.append(f"Step {s.get('order')}: {s.get('file')}:{a}-{b}\n{body}")
+    return "\n\n".join(blocks)
+
+
+def skeptic(client, path: dict, tools, log, tiers=None, root: Path | None = None) -> dict:
     system = (f"{FRAME}\nYou are a sceptical reviewer. Your job is to REJECT attack paths that the code does not "
-              "support. Read every cited line. A step holds only if the code at that location really has the "
+              "support. Check every cited line. A step holds only if the code at that location really has the "
               "weakness claimed and the step really leads to the next one. Rejected or uncertain is a good outcome "
-              "when the evidence is weak.")
+              "when the evidence is weak. The cited code is included below; use the tools only if you need more.")
     user = f"Check this attack path step by step:\n{json.dumps(path, indent=1)}"
+    if root is not None:
+        user += f"\n\nThe code each step cites:\n{cited_code(root, path)}"
     res = run_agent(client, pick(Task.SKEPTIC, {"iam"}, tiers=tiers), system, user, tools, task="skeptic",
                     output_schema=SKEPTIC_SCHEMA, cost_log=log, max_turns=20)
     return res.output if isinstance(res.output, dict) else {"verdict": "uncertain", "confidence": 0,
@@ -305,12 +324,14 @@ def fix_path(client, path: dict, root: Path, kg, findings, cost, tiers=None, max
 
 # Share of the token budget each phase may use, cumulatively. Attackers cannot starve the later phases.
 PHASE_SHARE = {"attack": 0.45, "skeptic": 0.70, "fix": 1.0}
-PHASE_PART = {"attack": 0.45, "skeptic": 0.25, "fix": 0.30}
 
 
-def _share(token_budget: int | None, phase: str, agents: int) -> int | None:
-    """Token allowance for one agent in a phase."""
-    return int(token_budget * PHASE_PART[phase] / max(1, agents)) if token_budget else None
+def _share(token_budget: int | None, phase: str, agents: int, used: int = 0) -> int | None:
+    """Token allowance for one agent in a phase: whatever is left up to the phase's cumulative cap, split
+    evenly. Tokens an earlier phase did not use roll over to the later ones."""
+    if not token_budget:
+        return None
+    return max(0, int(token_budget * PHASE_SHARE[phase]) - used) // max(1, agents)
 
 
 def run_team(client, root: Path, kg, out_dir: Path, tiers=None, max_fix: int = 4, workers: int = 3, log_fn=print,
@@ -334,7 +355,7 @@ def run_team(client, root: Path, kg, out_dir: Path, tiers=None, max_fix: int = 4
     phase("attack")
     log_fn(f"Spawning {len(ATTACKER_FOCUS)} attacker agents in parallel: {', '.join(ATTACKER_FOCUS)}")
     with ThreadPoolExecutor(workers) as pool:
-        each = _share(token_budget, "attack", len(ATTACKER_FOCUS))
+        each = _share(token_budget, "attack", len(ATTACKER_FOCUS), cost.used_tokens)
         futures = {f: pool.submit(_with_budget, each, attacker, client, f, inventory, findings, tools, cost, tiers)
                    for f in ATTACKER_FOCUS}
         paths = [p for f, fut in futures.items() for p in fut.result()]
@@ -344,8 +365,8 @@ def run_team(client, root: Path, kg, out_dir: Path, tiers=None, max_fix: int = 4
     phase("skeptic")
 
     with ThreadPoolExecutor(workers) as pool:
-        each = _share(token_budget, "skeptic", len(paths))
-        verdicts = list(pool.map(lambda p: _with_budget(each, skeptic, client, p, tools, cost, tiers), paths))
+        each = _share(token_budget, "skeptic", len(paths), cost.used_tokens)
+        verdicts = list(pool.map(lambda p: _with_budget(each, skeptic, client, p, tools, cost, tiers, root), paths))
     for p, v in zip(paths, verdicts, strict=True):
         p["skeptic"] = v
     confirmed = sorted([p for p in paths if p["skeptic"].get("verdict") == "confirmed"],
@@ -360,7 +381,7 @@ def run_team(client, root: Path, kg, out_dir: Path, tiers=None, max_fix: int = 4
 
     def fix_one(p: dict) -> dict:
         # each defender or re-attack call may use half of the path's share; the phase cap ends further rounds
-        each = _share(token_budget, "fix", 2 * max(1, len(to_fix)))
+        each = _share(token_budget, "fix", 2 * max(1, len(to_fix)), cost.used_tokens)
         return _with_budget(each, fix_path, client, p, root, kg, findings, cost, tiers, max_rounds=max_rounds,
                             log_fn=log_fn)
 

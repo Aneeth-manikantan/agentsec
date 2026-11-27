@@ -92,3 +92,12 @@ def test_repo_diff(tmp_path):
     (a / "m.tf").write_text("x = 1\n")
     (b / "m.tf").write_text("x = 2\n")
     assert "-x = 1" in repo_diff(a, b)[0] and json.dumps(repo_diff(a, a)) == "[]"
+
+
+def test_cited_code(tmp_path):
+    from agentsec.agents.team import cited_code
+
+    (tmp_path / "m.tf").write_text("a\nb\nc\nd\n")
+    text = cited_code(tmp_path, {"steps": [{"order": 1, "file": "m.tf", "start_line": 2, "end_line": 3},
+                                           {"order": 2, "file": "../etc/passwd", "start_line": 1, "end_line": 1}]})
+    assert "Step 1: m.tf:2-3\n2: b\n3: c" in text and "does not exist" in text
