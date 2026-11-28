@@ -32,6 +32,34 @@ def kg_build(fetch: bool = typer.Option(True, help="Fetch missing sources first.
     build()
 
 
+@kg_app.command("graph")
+def kg_graph(start: str = typer.Argument(..., help="Node ID, e.g. technique:T1530, cve:CVE-2021-44228, checkov:CKV_AWS_18"),
+             target_kind: str = typer.Argument("pci", help="Kind to find paths to: pci, dora, technique, cwe, ..."),
+             max_hops: int = typer.Option(4)):
+    """Walk the knowledge graph: shortest chains of links from a node to a kind of node."""
+    import duckdb
+
+    from agentsec.kg.graph import GraphIndex
+    from agentsec.paths import KG_DB
+
+    g = GraphIndex(duckdb.connect(str(KG_DB), read_only=True))
+    for p in g.paths(start, target_kind, max_hops) or [[start]]:
+        typer.echo(g.render_path(p))
+
+
+@kg_app.command("search")
+def kg_search(query: str, kinds: str = typer.Option("", help="Comma-separated node kinds to keep.")):
+    """Keyword search over the knowledge graph's text."""
+    import duckdb
+
+    from agentsec.kg.graph import GraphIndex
+    from agentsec.paths import KG_DB
+
+    g = GraphIndex(duckdb.connect(str(KG_DB), read_only=True))
+    for h in g.search(query, [k for k in kinds.split(",") if k] or None):
+        typer.echo(f"{h['score']:6.2f}  {h['label'][:70]:70}  {h['text'][:80]}")
+
+
 @kg_app.command("query")
 def kg_query(kind: str = typer.Argument(..., help="technique | check | cve | aws | cwe | search"),
              value: str = typer.Argument(...)):

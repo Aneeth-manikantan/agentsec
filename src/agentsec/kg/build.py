@@ -154,6 +154,11 @@ def build(db_path: Path = KG_DB, sources: Path = SOURCES, log=print) -> dict:
         con.execute(f"create table skg_{name} as select subject, predicate, object from read_parquet('{p}')")
         stats[f"skg_{name}"] = con.execute(f"select count(*) from skg_{name}").fetchone()[0]
 
+    from agentsec.kg.graph import build_graph
+
+    g = build_graph(con)
+    stats["graph_nodes"], stats["graph_edges"] = g["nodes"], g["edges"]
+
     manifest = sources / "manifest.json"
     con.execute("create table source_manifest(name varchar, info json)")
     if manifest.exists():

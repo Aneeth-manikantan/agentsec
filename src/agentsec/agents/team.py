@@ -61,6 +61,7 @@ APP_FOCUS = ("application entry points: vulnerable libraries in the code that a 
              "dependency findings), how an outsider reaches that code (public URLs, load balancers, open ports), "
              "and what the workload's role then lets an attacker do")
 _DEPS: list[dict] = []  # dependency findings for the current run; read by prompts and tools
+_GRAPH = None  # GraphIndex for the current run (knowledge graph + this repository's setup)
 
 _STR, _INT, _NUM = {"type": "string"}, {"type": "integer"}, {"type": "number"}
 
@@ -151,6 +152,52 @@ def dependency_context(root: Path, path: dict, max_lines: int = 30) -> str:
     return "\n".join(parts)
 
 
+def _graph_text(inventory, findings, limit: int = 40) -> str:
+    """GraphRAG context: one line per relevant resource, built by walking the knowledge graph."""
+    if _GRAPH is None:
+        return ""
+    relevant = {f.resource for f in findings} | {d["resource"] for d in _DEPS}
+    lines = [x for x in (_GRAPH.resource_summary(r.checkov_address) for r in inventory
+                         if r.checkov_address in relevant) if x][:limit]
+    return ("\n\nKnowledge graph context (service, techniques that typically target it, PCI DSS rules its failing "
+            "checks touch, vulnerable code it runs). Use the graph tools to follow links further:\n"
+            + "\n".join(f"- {x}" for x in lines)) if lines else ""
+
+
+def graph_tools() -> list:
+    from agentsec.agents.llm import Tool
+
+    def _need():
+        if _GRAPH is None:
+            raise RuntimeError("knowledge graph not loaded for this run")
+        return _GRAPH
+
+    def neighbourhood(node: str, kinds: str) -> list[dict]:
+        return _need().neighbourhood(node, [k.strip() for k in kinds.split(",") if k.strip()] or None)
+
+    def paths(start: str, target_kind: str, max_hops: int) -> list[str]:
+        g = _need()
+        return [g.render_path(p) for p in g.paths(start, target_kind, max(1, min(int(max_hops), 6)))]
+
+    def search(query: str, kinds: str) -> list[dict]:
+        return _need().search(query, [k.strip() for k in kinds.split(",") if k.strip()] or None)
+
+    obj = lambda props: {"type": "object", "properties": props, "required": list(props),  # noqa: E731
+                         "additionalProperties": False}
+    s = {"type": "string"}
+    kinds = "Node kinds: res (this repository's resources, e.g. res:aws_s3_bucket.data), technique, cve, cwe, capec, " \
+            "aws, pci, dora, nist, cri, prowler, sh, checkov. IDs look like technique:T1530, pci:7.2.1."
+    return [
+        Tool("graph_neighbourhood", f"Everything directly linked to a node in the knowledge graph. {kinds} "
+             "kinds: comma-separated filter, or empty.", obj({"node": s, "kinds": s}), neighbourhood),
+        Tool("graph_paths", f"Shortest chains of links from a node to nodes of a kind (e.g. from a resource to "
+             f"technique or pci). {kinds}", obj({"start": s, "target_kind": s, "max_hops": {"type": "integer"}}), paths),
+        Tool("search_knowledge", f"Keyword search over the knowledge graph's text (techniques, CVEs, weaknesses, "
+             f"attack patterns, AWS controls, requirements). {kinds} kinds: comma-separated filter, or empty.",
+             obj({"query": s, "kinds": s}), search),
+    ]
+
+
 def attacker(client, focus: str, inventory, findings, tools, log, tiers=None, max_paths: int = 3) -> list[dict]:
     focus_text = APP_FOCUS if focus == "application" else ATTACKER_FOCUS[focus]
     system = (f"{FRAME}\nYou are an attacker agent. Your focus: {focus_text}. Find realistic, multi-step "
@@ -158,7 +205,8 @@ def attacker(client, focus: str, inventory, findings, tools, log, tiers=None, ma
               "resources. Each step must name the resource, file, lines, the ATT&CK technique and the evidence IDs "
               "that support it: scanner check IDs (CKV_...) and, for a step that exploits a vulnerable library, its "
               "CVE ID (empty list if none). Prefer fewer, well-grounded paths over many speculative ones.")
-    user = (f"Repository resources and the scanner checks they fail:\n{_context(inventory, findings)}{_deps_text()}\n\n"
+    user = (f"Repository resources and the scanner checks they fail:\n{_context(inventory, findings)}{_deps_text()}"
+            f"{_graph_text(inventory, findings)}\n\n"
             f"Read the relevant code, then report up to {max_paths} attack paths for your focus.")
     res = run_agent(client, pick(Task.CHAIN_ATTACK, tiers=tiers), system, user, tools, task=f"attacker:{focus}",
                     output_schema=ATTACK_SCHEMA, cost_log=log, max_turns=25)
@@ -586,7 +634,7 @@ def _share(token_budget: int | None, phase: str, agents: int, used: int = 0) -> 
 
 def run_team(client, root: Path, kg, out_dir: Path, tiers=None, max_fix: int = 4, workers: int = 3, log_fn=print,
              max_rounds: int = 3, token_budget: int | None = None, with_deps: bool = True) -> dict:
-    global _EVENT_SINK, _DEPS
+    global _EVENT_SINK, _DEPS, _GRAPH
     root = Path(root)
     out_dir.mkdir(parents=True, exist_ok=True)
     _EVENT_SINK = log_fn
@@ -609,7 +657,17 @@ def run_team(client, root: Path, kg, out_dir: Path, tiers=None, max_fix: int = 4
         reachable = [d for d in _DEPS if d["reachability"] != "not_imported"]
         log_fn(f"Dependency layer: {len(wl)} workload(s) running repository code, {len(_DEPS)} advisories, "
                f"{len(reachable)} reachable")
-    tools = knowledge_tools(kg) + code_tools(root, inventory, findings) + dependency_tools()
+    _GRAPH = None
+    try:
+        from agentsec.kg.graph import GraphIndex
+
+        _GRAPH = GraphIndex(kg.con)
+        _GRAPH.add_environment(inventory, reference_graph(root, inventory), findings, _DEPS)
+        log_fn(f"Knowledge graph: {len(_GRAPH.nodes):,} nodes incl. {len(inventory)} of this repository's resources")
+    except Exception as e:  # an old database without the graph tables must not stop the run
+        log_fn(f"Knowledge graph unavailable ({e}); run `agentsec kg build`")
+    tools = knowledge_tools(kg) + code_tools(root, inventory, findings) + dependency_tools() + \
+        (graph_tools() if _GRAPH is not None else [])
 
     focuses = list(ATTACKER_FOCUS) + (["application"] if any(d["reachability"] != "not_imported" for d in _DEPS)
                                       else [])

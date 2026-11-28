@@ -1,0 +1,42 @@
+# Terraform resource types → AWS service node, and the ATT&CK techniques that typically target that kind of
+# resource. Joins the customer's setup to the knowledge graph (GraphRAG).
+# `service` uses Mappings Explorer capability IDs where one exists (so the graph links to MITRE's AWS mappings);
+# other services get their own node. Techniques are curated by us: an AI draft, to be reviewed.
+meta:
+  drafted_by: claude-agent
+  drafted_on: 2026-11-28
+  status: draft
+
+types:
+  aws_s3_bucket:               {service: aws_s3, techniques: [T1530, T1619, T1537]}
+  aws_s3_bucket_policy:        {service: aws_s3, techniques: [T1530]}
+  aws_s3_object:               {service: aws_s3, techniques: [T1530, T1552.001]}
+  aws_s3_bucket_object:        {service: aws_s3, techniques: [T1530, T1552.001]}
+  aws_db_instance:             {service: aws_rds, techniques: [T1530, T1213]}
+  aws_rds_cluster:             {service: aws_rds, techniques: [T1530, T1213]}
+  aws_neptune_cluster:         {service: aws_neptune, techniques: [T1530, T1213]}
+  aws_elasticsearch_domain:    {service: aws_opensearch, techniques: [T1530, T1213]}
+  aws_opensearch_domain:       {service: aws_opensearch, techniques: [T1530, T1213]}
+  aws_iam_user:                {service: aws_identity_and_access_management, techniques: [T1078.004, T1098]}
+  aws_iam_access_key:          {service: aws_identity_and_access_management, techniques: [T1078.004, T1552.001, T1098.001]}
+  aws_iam_role:                {service: aws_identity_and_access_management, techniques: [T1078.004, T1548]}
+  aws_iam_policy:              {service: aws_identity_and_access_management, techniques: [T1098, T1548]}
+  aws_iam_role_policy:         {service: aws_identity_and_access_management, techniques: [T1098, T1548]}
+  aws_iam_user_policy:         {service: aws_identity_and_access_management, techniques: [T1098, T1548]}
+  aws_iam_user_policy_attachment: {service: aws_identity_and_access_management, techniques: [T1098]}
+  aws_iam_role_policy_attachment: {service: aws_identity_and_access_management, techniques: [T1098]}
+  aws_iam_instance_profile:    {service: aws_identity_and_access_management, techniques: [T1078.004]}
+  aws_instance:                {service: aws_ec2, techniques: [T1552.005, T1078.004, T1190, T1059]}
+  aws_launch_configuration:    {service: aws_ec2, techniques: [T1552.005]}
+  aws_security_group:          {service: amazon_virtual_private_cloud, techniques: [T1190, T1133]}
+  aws_vpc:                     {service: amazon_virtual_private_cloud, techniques: [T1190]}
+  aws_subnet:                  {service: amazon_virtual_private_cloud, techniques: [T1190]}
+  aws_lambda_function:         {service: aws_lambda, techniques: [T1648, T1059, T1552.001]}
+  aws_lambda_function_url:     {service: aws_lambda, techniques: [T1190]}
+  aws_eks_cluster:             {service: aws_eks, techniques: [T1610, T1613, T1078.004]}
+  aws_elb:                     {service: aws_elastic_load_balancing, techniques: [T1190]}
+  aws_lb:                      {service: aws_elastic_load_balancing, techniques: [T1190]}
+  aws_kms_key:                 {service: aws_key_management_service, techniques: [T1552, T1486]}
+  aws_secretsmanager_secret:   {service: aws_secrets_manager, techniques: [T1555.006, T1552]}
+  aws_ecr_repository:          {service: aws_ecr, techniques: [T1525]}
+  aws_cloudtrail:              {service: aws_cloudtrail, techniques: [T1685.002]}
