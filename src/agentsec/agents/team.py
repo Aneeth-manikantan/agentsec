@@ -172,15 +172,35 @@ def graph_tools() -> list:
             raise RuntimeError("knowledge graph not loaded for this run")
         return _GRAPH
 
-    def neighbourhood(node: str, kinds: str) -> list[dict]:
-        return _need().neighbourhood(node, [k.strip() for k in kinds.split(",") if k.strip()] or None)
+    from agentsec.kg.graph import KINDS
 
-    def paths(start: str, target_kind: str, max_hops: int) -> list[str]:
+    def _kinds(kinds: str) -> list[str] | None:
+        ks = [k.strip().lower() for k in (kinds or "").split(",") if k.strip()]
+        bad = [k for k in ks if k not in KINDS]
+        if bad:
+            raise ValueError(f"unknown kind(s) {bad}; use: {', '.join(KINDS)}")
+        return ks or None
+
+    def neighbourhood(node: str, kinds: str):
         g = _need()
-        return [g.render_path(p) for p in g.paths(start, target_kind, max(1, min(int(max_hops), 6)))]
+        nid = g.resolve(node)
+        out = g.neighbourhood(nid, _kinds(kinds))
+        return out or f"{nid} has no links" + (f" to kinds {kinds}" if kinds else "")
 
-    def search(query: str, kinds: str) -> list[dict]:
-        return _need().search(query, [k.strip() for k in kinds.split(",") if k.strip()] or None)
+    def paths(start: str, target_kind: str, max_hops: int):
+        g = _need()
+        nid = g.resolve(start)
+        _kinds(target_kind)
+        hops = max(1, min(int(max_hops or 4), 6))
+        found = [g.render_path(p) for p in g.paths(nid, target_kind.strip().lower(), hops)]
+        return found or (f"No path from {nid} to any {target_kind} node within {hops} hops. Note: attack techniques "
+                         "are not linked straight to PCI DSS (that link is too broad to be evidence); go from a "
+                         "resource or a failing check instead.")
+
+    def search(query: str, kinds: str):
+        if not (query or "").strip():
+            raise ValueError("query is empty")
+        return _need().search(query, _kinds(kinds)) or f"No matches for '{query}'"
 
     obj = lambda props: {"type": "object", "properties": props, "required": list(props),  # noqa: E731
                          "additionalProperties": False}

@@ -43,6 +43,7 @@ def kg_graph(start: str = typer.Argument(..., help="Node ID, e.g. technique:T153
     from agentsec.paths import KG_DB
 
     g = GraphIndex(duckdb.connect(str(KG_DB), read_only=True))
+    start = g.resolve(start)
     for p in g.paths(start, target_kind, max_hops) or [[start]]:
         typer.echo(g.render_path(p))
 

@@ -19,7 +19,9 @@ _STR = {"type": "string"}
 def knowledge_tools(kg) -> list[Tool]:
     return [
         Tool("get_technique", "Look up a MITRE ATT&CK technique by ID (revoked IDs resolve to their replacement).",
-             _schema({"technique_id": _STR}), lambda technique_id: kg.technique(technique_id)),
+             _schema({"technique_id": _STR}),
+             lambda technique_id: kg.technique(technique_id.strip().upper().removeprefix("TECHNIQUE:"))
+             or f"No ATT&CK technique {technique_id}. Use search_techniques to find one."),
         Tool("search_techniques", "Search active ATT&CK techniques by keyword. platform: e.g. IaaS, or empty for any.",
              _schema({"text": _STR, "platform": _STR}),
              lambda text, platform: kg.search_techniques(text, platform or None)),

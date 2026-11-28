@@ -53,6 +53,8 @@ def build_graph(con, mappings: Path = MAPPINGS) -> dict:
     techniques = q("select id, name, status, replaced_by, description from technique").fetchall()
     for tid, name, status, repl, desc in techniques:
         node(f"technique:{tid}", "technique", f"{tid} {name}", desc or "")
+        if "." in tid:
+            edge(f"technique:{tid}", "subtechnique_of", node(f"technique:{tid.split('.')[0]}", "technique"), "attack")
         if status == "revoked" and repl:
             edge(f"technique:{tid}", "replaced_by", node(f"technique:{repl}", "technique"), "attack")
 
@@ -100,7 +102,7 @@ def build_graph(con, mappings: Path = MAPPINGS) -> dict:
                  "prowler")
         else:
             edge(p, "maps_to", node(f"dora:{rid}", "dora", rid, section or ""), "prowler")
-    for ctrl, title in q("select control_id, title from securityhub_control where in_pci4").fetchall():
+    for ctrl, title in q("select control_id, title from securityhub_control").fetchall():
         node(f"sh:{ctrl}", "sh", f"AWS Security Hub {ctrl}", title)
     for ctrl, fw, rid in q("select control_id, framework, requirement_id from securityhub_requirement").fetchall():
         if fw == "PCI":
@@ -127,13 +129,19 @@ def build_graph(con, mappings: Path = MAPPINGS) -> dict:
                 if link.get("status") == "rejected":
                     continue
                 kind = "pci" if link["framework"] == "PCI" else "dora"
+                label = f"PCI DSS {link['requirement']}" if kind == "pci" else link["requirement"]
                 edge(ck, "maps_to" if link.get("status") == "accepted" else "maps_to_draft",
-                     node(f"{kind}:{link['requirement']}", kind, link["requirement"]), "gap_mapping")
+                     node(f"{kind}:{link['requirement']}", kind, label), "gap_mapping")
     rt = yaml.safe_load((mappings / "resource_types.yaml").read_text())["types"]
     for _tf_type, e in rt.items():
         svc = node(f"aws:{e['service']}", "aws", e["service"])
         for t in e.get("techniques", []):
             edge(svc, "targeted_by", node(f"technique:{t}", "technique"), "resource_types")
+
+    for nid, (kind, label, text) in list(nodes.items()):
+        if not label:
+            key = nid.split(":", 1)[1]
+            nodes[nid] = (kind, f"PCI DSS {key}" if kind == "pci" else key, text)
 
     con.execute("drop table if exists node")
     con.execute("drop table if exists edge")
@@ -203,6 +211,38 @@ class GraphIndex:
         return [("→", rel, b, s) for rel, b, s in self.out.get(nid, [])] + \
                [("←", rel, a, s) for rel, a, s in self.inn.get(nid, [])]
 
+    def resolve(self, ref: str) -> str:
+        """Accept a node ID or a bare identifier (T1530, CVE-2021-44228, CKV_AWS_18, CWE-79, CAPEC-1, PCI 7.2.1,
+        a Terraform address). Raises KeyError with a hint when nothing matches."""
+        ref = (ref or "").strip()
+        if ref in self.nodes:
+            return ref
+        guesses = []
+        up = ref.upper()
+        if re.fullmatch(r"T\d{4}(\.\d{3})?", up):
+            guesses.append(f"technique:{up}")
+        if up.startswith(("CVE-", "GHSA-")):
+            guesses.append(f"cve:{up}")
+        if up.startswith("CWE-"):
+            guesses.append(f"cwe:{up}")
+        if up.startswith("CAPEC-"):
+            guesses.append(f"capec:{up}")
+        if up.startswith(("CKV_", "CKV2_")):
+            guesses.append(f"checkov:{up}")
+        if up.startswith("DORA-"):
+            guesses.append(f"dora:{ref}")
+        bare = re.sub(r"^(pci( dss)?|req(uirement)?)\s*", "", ref, flags=re.I)
+        if re.fullmatch(r"(\d+|A\d)(\.\d+)*", bare):
+            guesses.append(f"pci:{bare}")
+        guesses += [f"res:{ref.removeprefix('data.')}", f"aws:{ref}", f"prowler:{ref}", f"sh:{ref}"]
+        for gid in guesses:
+            if gid in self.nodes:
+                return gid
+        hint = self.search(ref, limit=3) if ref else []
+        raise KeyError(f"No node '{ref}'. IDs look like technique:T1530, cve:CVE-2021-44228, pci:7.2.1, "
+                       f"checkov:CKV_AWS_18, res:aws_s3_bucket.data"
+                       + (f". Closest matches: {', '.join(h['node'] for h in hint)}" if hint else ""))
+
     def label(self, nid: str) -> str:
         return self.nodes.get(nid, {}).get("label") or nid
 
@@ -244,8 +284,8 @@ class GraphIndex:
     # ---------- text search (BM25) ----------
     def _index(self) -> dict:
         retired = {a for a, out in self.out.items() if any(rel == "replaced_by" for rel, _, _ in out)}
-        docs = {nid: _tokens(f"{n['label']} {n['text']}") for nid, n in self.nodes.items()
-                if n.get("text") and nid not in retired}
+        docs = {nid: _tokens(f"{n['label']} {n.get('text') or ''}") for nid, n in self.nodes.items()
+                if (n.get("text") or n.get("label")) and nid not in retired}
         df: Counter = Counter()
         for toks in docs.values():
             df.update(set(toks))
