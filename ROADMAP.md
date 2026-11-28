@@ -1,6 +1,6 @@
 # Roadmap
 
-*Last updated 28 November 2026. The plain-language overview is in `../project-scope.md`.*
+*Last updated 28 November 2026. The plain-language overview is in [docs/project-scope.md](docs/project-scope.md).*
 
 ## Where we are
 

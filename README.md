@@ -2,7 +2,16 @@
 
 Compliance-aware agentic security for fintech. AI agents read AWS Terraform code and Python dependencies, find exploitable attack paths, propose fixes, re-check them, and map every finding to PCI DSS and DORA as auditor evidence.
 
-See `../project-scope.md` for the idea and `../fintech-mvp-definition.md` for the full design.
+**Start here:** [docs/project-scope.md](docs/project-scope.md), the plain-language overview with an architecture diagram.
+
+| Document | What it is |
+| --- | --- |
+| [docs/project-scope.md](docs/project-scope.md) | What we're building, for whom, how it works, where we are |
+| [ROADMAP.md](ROADMAP.md) | Status by phase, results so far, MVP finish line |
+| [docs/fintech-mvp-definition.md](docs/fintech-mvp-definition.md) | The full technical design and feasibility findings |
+| [docs/feasibility-report.md](docs/feasibility-report.md) | The knowledge-graph feasibility check |
+| [docs/compliance-aware-agentic-security-idea-brief.md](docs/compliance-aware-agentic-security-idea-brief.md) | The original idea brief |
+| [eval/results/](eval/results/) | Evaluation results |
 
 ## Setup
 
