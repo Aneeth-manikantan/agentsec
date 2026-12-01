@@ -46,6 +46,190 @@ def _dependency_section(deps: list[dict]) -> list[str]:
     return out + [""]
 
 
+CONF_RANK = {"high": 3, "medium": 2, "low": 1}
+
+
+def _confirmed(paths: list[dict]) -> list[dict]:
+    return [p for p in paths if p.get("skeptic", {}).get("verdict") == "confirmed"]
+
+
+def _covered_by(paths: list[dict]) -> dict[str, str]:
+    """Path ID → the confirmed chain that contains it (a chain is the fuller route; its pieces are parts of it)."""
+    out = {}
+    for p in _confirmed(paths):
+        if str(p.get("found_by", "")).startswith("chain:"):
+            for pid in p["found_by"].removeprefix("chain:").split("+"):
+                out.setdefault(pid, p["id"])
+    return out
+
+
+def _routes(paths: list[dict]) -> list[dict]:
+    """Distinct confirmed attack routes: confirmed paths that are not a piece of a confirmed chain."""
+    covered = _covered_by(paths)
+    return [p for p in _confirmed(paths) if p["id"] not in covered]
+
+
+def _fixed(p: dict, by_id: dict[str, dict]) -> tuple[bool, str]:
+    """Is this confirmed path closed, and how: its own fix, or the fix of the chain that contains it."""
+    if (p.get("fix") or {}).get("status") == "blocked":
+        return True, "fixed"
+    chain = _covered_by(list(by_id.values())).get(p["id"])
+    if chain and (by_id[chain].get("fix") or {}).get("status") == "blocked":
+        return True, f"fixed via {chain}"
+    return False, "open"
+
+
+def _resolved(paths: list[dict]) -> set[tuple[str, str]]:
+    """(check or CVE, resource) pairs that a fix which held (re-attack blocked) removed."""
+    out = set()
+    for p in paths:
+        fix = p.get("fix") or {}
+        if fix.get("status") != "blocked":
+            continue
+        for item in fix.get("scanner_resolved", []):
+            check, _, res = item.partition(" on ")
+            out.add((check, res))
+        cves = {x["advisory"] for r in fix.get("rounds", []) for x in r.get("dependencies") or [] if x.get("resolved")}
+        out |= {(c, s["resource"]) for s in p.get("steps", []) for c in s.get("compliance", {}).get("verified_checks", [])
+                if c in cves}
+    return out
+
+
+def _noise_section(result: dict) -> list[str]:
+    """How many scanner warnings turned out to sit on a confirmed attack route."""
+    paths = result["paths"]
+    conf = _confirmed(paths)
+    routes = _routes(paths)
+    cited = {(c, s["resource"]) for p in conf for s in p.get("steps", [])
+             for c in s.get("compliance", {}).get("verified_checks", [])}
+    route_res = {s["resource"] for p in conf for s in p.get("steps", [])}
+    total = result.get("findings", 0)
+    out = ["## At a glance", "",
+           f"- The scanner raised **{total} warnings** on {result['resources']} resources.",
+           f"- The agents confirmed **{len(routes)} distinct attack route(s)** "
+           f"({len(conf)} confirmed paths before joining pieces into routes), "
+           f"touching {len(route_res)} resources.",
+           f"- **{len(cited)} of the {total} warnings** sit on a confirmed route: fix these first."]
+    if total:
+        out.append(f"- That is {100 * len(cited) / total:.0f}% of the warnings. The other {total - len(cited)} were "
+                   "not part of any route the agents could confirm. They are lower priority, not harmless: "
+                   "they can still matter for compliance or for routes this code-only run did not find.")
+    by_id = {p["id"]: p for p in paths}
+    fixed = sum(_fixed(p, by_id)[0] for p in routes)
+    gone = len(cited & _resolved(paths))
+    out += [f"- Routes closed in this run (re-attack blocked): **{fixed} of {len(routes)}**. "
+            f"Warnings on those routes removed by the fixes: {gone} of {len(cited)}. A route is closed once one "
+            "link in it is broken, so the remaining warnings still need fixing.", ""]
+    return out
+
+
+def _mm(text: str, n: int = 60) -> str:
+    """Text safe inside a quoted Mermaid label."""
+    text = " ".join(str(text).split())
+    text = text if len(text) <= n else text[: n - 1] + "…"
+    return text.replace('"', "#quot;").replace("<", "#lt;").replace(">", "#gt;")
+
+
+def _diagram(p: dict, by_id: dict[str, dict], resolved: set[tuple[str, str]]) -> list[str]:
+    """Mermaid flowchart of one route: entry point → each step (resource + technique) → impact."""
+    fixed, how = _fixed(p, by_id)
+    steps = sorted(p.get("steps", []), key=lambda s: s.get("order", 0))
+    out = ["```mermaid", "flowchart LR", f'    E(["Entry: {_mm(p.get("entry_point", "?"), 50)}"])']
+    prev = "E"
+    for i, s in enumerate(steps, 1):
+        out.append(f'    S{i}["Step {i}: {_mm(s["resource"], 50)}<br/>{_mm(s.get("technique_id", ""), 12)}: '
+                   f'{_mm(s.get("action", ""), 55)}"]')
+        out.append(f"    {prev} --> S{i}")
+        prev = f"S{i}"
+    out += [f'    I(["Impact: {_mm(p.get("impact", "?"), 60)}"])', f"    {prev} --> I",
+            "    classDef impact fill:#fde2e1,stroke:#c0392b",
+            "    classDef entry fill:#fff4d6,stroke:#b7791f",
+            "    class I impact", "    class E entry"]
+    changed = [f"S{i}" for i, s in enumerate(steps, 1)
+               if any((c, s["resource"]) in resolved for c in s.get("compliance", {}).get("verified_checks", []))]
+    if changed:
+        out += ["    classDef fixed fill:#e3f4e8,stroke:#2f855a", f"    class {','.join(changed)} fixed"]
+    out.append("```")
+    if fixed:
+        legend = f"*{how.capitalize()}: the re-attack was blocked. Green steps had their weakness removed by the fix.*"
+    else:
+        legend = "*Open: no fix held in this run.*"
+    return out + ["", legend]
+
+
+def _routes_section(paths: list[dict]) -> list[str]:
+    routes = _routes(paths)
+    if not routes:
+        return []
+    by_id = {p["id"]: p for p in paths}
+    resolved = _resolved(paths)
+    out = ["## Attack routes", "",
+           "Each confirmed route from entry point to impact. Pieces that the agents joined into a longer route are "
+           "shown only as part of that route.", ""]
+    for p in routes:
+        out += [f"### {p['id']}: {p['title']}", "", *_diagram(p, by_id, resolved), ""]
+    return out
+
+
+def _req_key(fw: str, req: str) -> list:
+    return [fw, *[int(t) if t.isdigit() else t for t in req.removeprefix("DORA-Art").replace("A", "99.").split(".")]]
+
+
+def _auditor_section(paths: list[dict]) -> list[str]:
+    """Confirmed findings grouped by requirement: what an auditor asks for ("show me everything about 7.2.1").
+
+    Status is about the weakness, not the route: a blocked route can still leave a requirement's weakness in
+    the code (e.g. the route is closed by a library upgrade, but the bucket still has no access logging)."""
+    by_id = {p["id"]: p for p in paths}
+    covered = _covered_by(paths)
+    resolved = _resolved(paths)
+    rows: dict[tuple[str, str], dict] = {}
+    for p in _confirmed(paths):
+        steps = {s.get("order"): s for s in p.get("steps", [])}
+        blocked = _fixed(p, by_id)[0]
+        for x in p.get("compliance", []):
+            r = rows.setdefault((x["framework"], x["requirement"]), {
+                "section": x.get("section", ""), "routes": set(), "weak": set(), "blocked": True,
+                "confidence": "low", "reviewed": True})
+            r["routes"].add(covered.get(p["id"], p["id"]))
+            r["blocked"] &= blocked
+            for n in x.get("steps", []):
+                st = steps.get(n)
+                if st:
+                    r["weak"] |= {(c, st["resource"]) for c in x.get("via_checkov", [])
+                                  if c in st.get("compliance", {}).get("verified_checks", [])}
+            if CONF_RANK.get(x.get("confidence"), 0) > CONF_RANK[r["confidence"]]:
+                r["confidence"] = x["confidence"]
+            r["reviewed"] &= x.get("review_status") == "reviewed"
+    if not rows:
+        return []
+    out = ["## For auditors: findings by requirement", "",
+           "Every requirement touched by a confirmed attack route: the weaknesses (scanner check on a resource) "
+           "behind it and whether they are gone. `fixed` means every weakness was removed by a fix whose re-attack "
+           "was blocked. `route blocked, weakness open` means the attack route is closed elsewhere but this "
+           "weakness is still in the code. **Review** stays `draft` until a person has checked the link: a draft "
+           "link is a pointer for the auditor, not evidence yet.", "",
+           "| Framework | Requirement | Status | Weaknesses (check on resource) | Routes | Confidence | Review |",
+           "| --- | --- | --- | --- | --- | --- | --- |"]
+    for (fw, req), r in sorted(rows.items(), key=lambda kv: _req_key(*kv[0])):
+        weak = sorted(r["weak"])
+        gone = [w for w in weak if w in resolved]
+        if weak and len(gone) == len(weak):
+            status = "fixed"
+        elif gone:
+            status = f"partly fixed ({len(gone)} of {len(weak)})"
+        elif r["blocked"]:
+            status = "route blocked, weakness open"
+        else:
+            status = "open"
+        shown = [f"{c} on `{res}`" + (" ✓" if (c, res) in resolved else "") for c, res in weak[:4]]
+        weak_txt = ", ".join(shown) + (f" (+{len(weak) - 4} more)" if len(weak) > 4 else "")
+        section = r["section"].removeprefix(f"{req}:").strip()
+        out.append(f"| {fw} | {req} {section[:50]} | {status} | {weak_txt or '-'} | {', '.join(sorted(r['routes']))} "
+                   f"| {r['confidence']} | {'reviewed' if r['reviewed'] else 'draft'} |")
+    return out + ["", "✓ = removed by a fix in this run.", ""]
+
+
 def render(result: dict) -> str:
     paths = result["paths"]
     c = result["cost"]
@@ -74,6 +258,9 @@ def render(result: dict) -> str:
         "that really fail on that resource. They are evidence with a source and confidence, not certification. "
         "Crosswalk entries marked `draft` still need human review.",
         "",
+        *_noise_section(result),
+        *_routes_section(paths),
+        *_auditor_section(paths),
         *_dependency_section(result.get("dependencies") or []),
         "## Summary",
         "",

@@ -36,6 +36,8 @@ Every run has a hard token budget (default 450k) and a live log.
 | **GraphRAG** | One connected knowledge graph (5,293 nodes, 16,341 links), joined to each scanned repository; graph summary in prompts; graph and search tools | ✅ Done |
 | | Paths stop at requirements; retired techniques hidden from search | ✅ Done |
 | | Graph tested end to end: no broken links, every node named, sub-techniques linked to parents, tools accept bare IDs and explain bad input, CLI commands checked. Live run on finapp: the repository's 6 resources joined to the graph (5,418 nodes), agents called `graph_neighbourhood` 8× and `graph_paths` 1× next to the other knowledge tools; 9 of 9 paths confirmed, chained route fixed in 2 rounds | ✅ Verified |
+| **Report** (ideas from [competitors/Aikido.md](docs/competitors/Aikido.md)) | "At a glance" noise cut (warnings on a confirmed route vs all warnings) · Mermaid diagram per attack route · auditor view by requirement, with status per weakness (`fixed` / `route blocked, weakness open` / `open`) | ✅ Done |
+| | Software list (SBOM, PCI DSS 6.3.2) · malware flag · fixes as patch files | ⏳ Next |
 | **D. Measurement** | D1 `agentsec eval` on CloudGoat + finapp | ✅ Built. Baseline 3 of 5. ▶ **Re-run next** |
 | | D3 compare Qwen3 with Claude on the same evaluation | ⏳ After the re-run |
 | **E. Product** | Pull requests, Kubernetes, auditor PDF, CI, self-hosting, signed update feed | ⏳ After the MVP |
