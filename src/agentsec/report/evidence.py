@@ -31,6 +31,9 @@ def _dependency_section(deps: list[dict]) -> list[str]:
     if not deps:
         return []
     out = ["## Application dependencies", "",
+           *(["> **Known malware found.** A package below is in the OpenSSF malicious-packages list. It runs when it "
+              "is installed, so remove it, rotate secrets on every machine that installed it, and check build "
+              "history.", ""] if any(d.get("malicious") for d in deps) else []),
            "Vulnerable libraries in code that a cloud resource runs. `flagged` is when this run found it; with the "
            "date a fix is merged, it shows whether the PCI DSS 6.3.3 patch deadline was met.", "",
            "| Resource | Package | Advisory | Reachability | KEV | EPSS | Decision | Flagged |",
@@ -40,7 +43,8 @@ def _dependency_section(deps: list[dict]) -> list[str]:
         dec = d["decision"]
         action = dec["action"] + (f" → {dec['upgrade_to']}" if dec.get("upgrade_to") else "")
         epss = f"{d['epss']:.3f}" if d["epss"] is not None else "-"
-        out.append(f"| `{d['resource']}` | {d['package']} {d['version']} | {d['advisory']} | {d['reachability']} "
+        mal = " **⚠ known malware**" if d.get("malicious") else ""
+        out.append(f"| `{d['resource']}` | {d['package']} {d['version']}{mal} | {d['advisory']} | {d['reachability']} "
                    f"({where}) | {'yes' if d['in_kev'] else 'no'} | {epss} | {dec['priority']}: {action} "
                    f"| {d['flagged_at'][:10]} |")
     return out + [""]
@@ -249,6 +253,8 @@ def render(result: dict) -> str:
         f" · uncertain {verdicts['uncertain']}",
         f"- Fixes: {fixes['blocked']} blocked on re-attack · {fixes['needs_human']} need a human",
         f"- Compliance links: {rc['reviewed']} reviewed by a human, {rc['draft']} still draft",
+        *([f"- Software inventory (SBOM, PCI DSS 6.3.2): [`{result['sbom']}`]({result['sbom']}), CycloneDX 1.6"]
+          if result.get("sbom") else []),
         f"- Tokens: {c['input_tokens']:,} in / {c['output_tokens']:,} out over {len(c['entries'])} model calls"
         + (f" (budget {c['token_budget']:,}{', reached' if c.get('budget_reached') else ''})"
            if c.get("token_budget") else ""),
@@ -293,6 +299,10 @@ def render(result: dict) -> str:
         fix = p.get("fix")
         if fix:
             out += ["", f"**Fix: {STATUS_TEXT.get(fix['status'], fix['status'])} after {len(fix['rounds'])} round(s)**", ""]
+            patch = (result.get("patches") or {}).get(p["id"])
+            if patch:
+                out += [f"Patch file: [`{patch}`]({patch}). Review it, then apply it from the repository folder "
+                        "with `git apply -p1`.", ""]
             for r in fix["rounds"]:
                 line = f"- Round {r['round']}: {r['defender'].get('summary', '')[:300]}"
                 if r["apply_problems"]:

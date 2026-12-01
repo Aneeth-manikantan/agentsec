@@ -112,7 +112,7 @@ def link_dependency_evidence(paths: list[dict], deps: list[dict]) -> int:
             res = s.get("resource", "").removeprefix("data.")
             text = f"{s.get('action', '')} {' '.join(s.get('evidence_checks', []))}".lower()
             for d in deps:
-                if d["resource"] != res or d["reachability"] == "not_imported":
+                if d["resource"] != res or not _matters(d):
                     continue
                 ids = [d["advisory"], *d["cves"]]
                 if any(i.lower() in text for i in ids) or d["package"].lower() in text:
@@ -128,7 +128,7 @@ def link_dependency_evidence(paths: list[dict], deps: list[dict]) -> int:
 def dependency_context(root: Path, path: dict, max_lines: int = 30) -> str:
     """Dependency findings on the path's resources, with the application code where the flaw is used."""
     resources = {s.get("resource", "").removeprefix("data.") for s in path.get("steps", [])}
-    deps = [d for d in _DEPS if d["resource"] in resources and d["reachability"] != "not_imported"]
+    deps = [d for d in _DEPS if d["resource"] in resources and _matters(d)]
     if not deps:
         return ""
     root = Path(root).resolve()
@@ -285,14 +285,15 @@ def defender(client, path: dict, tools, log, tiers=None, feedback: str | None = 
               "Keep the code valid HCL and do not change unrelated resources.")
     user = f"Attack path to break:\n{json.dumps(path, indent=1)}"
     deps = [d for d in _DEPS if d["resource"] in {s.get("resource", "") for s in path.get("steps", [])}
-            and d["reachability"] != "not_imported"]
+            and _matters(d)]
     if deps:
         user += ("\n\nDependency vulnerabilities on this path, with the policy decision for each:\n"
                  + "\n".join(f"- {d['source']}: {d['package']} {d['version']} {d['advisory']}: decision "
                              f"{d['decision']['action']}"
                              + (f" (upgrade to {d['decision']['upgrade_to']})" if d['decision']['upgrade_to'] else "")
                              for d in deps)
-                 + "\nPolicy: if a fixed version exists, upgrade the pinned version in the requirements file (an "
+                 + "\nPolicy: if the decision is remove (known malware), delete that package's line from the "
+                   "requirements file. If a fixed version exists, upgrade the pinned version in the requirements file (an "
                    "exact edit of that file). If no fix exists, isolate the workload in Terraform instead (require "
                    "authentication on public endpoints, narrow security groups, cut the role's permissions). You may "
                    "do both. A human approves every change.")
@@ -379,6 +380,11 @@ def _validate_file(name: str, text: str) -> str | None:
     return None
 
 
+def _matters(d: dict) -> bool:
+    """A dependency finding the agents should see: reachable code, or malware (it runs at install time)."""
+    return d["reachability"] != "not_imported" or bool(d.get("malicious"))
+
+
 def dependency_status(work: Path, deps: list[dict]) -> list[dict]:
     """After a fix, re-check each dependency finding against the (possibly edited) requirements file:
     resolved when the pinned version is now at or above a fixed version. Deterministic: no network."""
@@ -389,8 +395,9 @@ def dependency_status(work: Path, deps: list[dict]) -> list[dict]:
     for d in deps:
         pkgs = {p.name: p.version for p in find_packages(Path(work) / d["source"])}
         now = pkgs.get(d["package"])
-        resolved = now is not None and any(_version_key(now) >= _version_key(v) for v in d["fixed_versions"]
-                                           if _version_key(v) > _version_key(d["version"]))
+        # removing the package also resolves it; for malware that is the only fix that counts
+        newer = [v for v in d["fixed_versions"] if _version_key(v) > _version_key(d["version"])]
+        resolved = now is None or (not d.get("malicious") and any(_version_key(now) >= _version_key(v) for v in newer))
         out.append({"advisory": d["advisory"], "package": d["package"], "was": d["version"], "now": now,
                     "resolved": resolved})
     return out
@@ -427,9 +434,16 @@ def repo_diff(original: Path, work: Path) -> list[str]:
         before = (original / rel).read_text() if (original / rel).exists() else ""
         after = path.read_text()
         if before != after:
-            diffs.append("".join(difflib.unified_diff(before.splitlines(True), after.splitlines(True),
-                                                      f"a/{rel}", f"b/{rel}")))
+            diffs.append(unified_diff(before, after, str(rel)))
     return diffs
+
+
+def unified_diff(before: str, after: str, rel: str) -> str:
+    """A unified diff that `git apply` and `patch -p1` accept, including files without a final newline."""
+    out = []
+    for line in difflib.unified_diff(before.splitlines(True), after.splitlines(True), f"a/{rel}", f"b/{rel}"):
+        out.append(line if line.endswith("\n") else line + "\n\\ No newline at end of file\n")
+    return "".join(out)
 
 
 _req_level = req_level  # kept for backwards compatibility
@@ -442,7 +456,7 @@ def _dependency_links(step: dict, deps: list[dict]) -> tuple[list[dict], list[st
     from agentsec.paths import MAPPINGS
 
     resource = step.get("resource", "").removeprefix("data.")
-    cited = [c for c in step.get("evidence_checks", []) if c.startswith(("CVE-", "GHSA-"))]
+    cited = [c for c in step.get("evidence_checks", []) if c.startswith(("CVE-", "GHSA-", "MAL-"))]
     if not cited:
         return [], [], []
     on_res = {c: d for d in deps if d["resource"] == resource for c in [d["advisory"], *d["cves"]]}
@@ -534,7 +548,7 @@ def fix_path(client, path: dict, root: Path, kg, findings, cost, tiers=None, max
             current = run_checkov(work)
             ptools = knowledge_tools(kg) + code_tools(work, load_inventory(work), current)
             path_deps = [d for d in _DEPS if d["resource"] in {st.get("resource", "") for st in path.get("steps", [])}
-                         and d["reachability"] != "not_imported"]
+                         and _matters(d)]
             dep_status = dependency_status(work, path_deps)
             entry["dependencies"] = dep_status
             diff = "\n".join(repo_diff(root, work))
@@ -674,7 +688,7 @@ def run_team(client, root: Path, kg, out_dir: Path, tiers=None, max_fix: int = 4
 
         wl = workloads(root, inventory)
         _DEPS = scan_workloads(root, inventory, kg, log_fn=log_fn) if wl else []
-        reachable = [d for d in _DEPS if d["reachability"] != "not_imported"]
+        reachable = [d for d in _DEPS if _matters(d)]
         log_fn(f"Dependency layer: {len(wl)} workload(s) running repository code, {len(_DEPS)} advisories, "
                f"{len(reachable)} reachable")
     _GRAPH = None
@@ -689,7 +703,7 @@ def run_team(client, root: Path, kg, out_dir: Path, tiers=None, max_fix: int = 4
     tools = knowledge_tools(kg) + code_tools(root, inventory, findings) + dependency_tools() + \
         (graph_tools() if _GRAPH is not None else [])
 
-    focuses = list(ATTACKER_FOCUS) + (["application"] if any(d["reachability"] != "not_imported" for d in _DEPS)
+    focuses = list(ATTACKER_FOCUS) + (["application"] if any(_matters(d) for d in _DEPS)
                                       else [])
     phase("attack")
     log_fn(f"Spawning {len(focuses)} attacker agents in parallel: {', '.join(focuses)}")

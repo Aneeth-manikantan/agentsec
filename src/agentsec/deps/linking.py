@@ -73,6 +73,7 @@ def scan_workloads(root: Path, inventory, kg=None, client=None, log_fn=print) ->
                 "resource": w["resource"], "source": w["source"], "package": adv.package, "version": adv.version,
                 "advisory": adv.key, "cves": adv.cves, "summary": adv.summary[:200],
                 "fixed_versions": adv.fixed_versions, "in_kev": adv.in_kev, "epss": adv.epss,
+                "malicious": adv.malicious,
                 "reachability": reach.status,
                 "hits": [f"{w['source']}/{h.file}:{h.line}" for h in reach.symbol_hits][:5],
                 "imports": [f"{w['source']}/{h.file}:{h.line}" for h in reach.imports][:3],
@@ -86,9 +87,10 @@ def scan_workloads(root: Path, inventory, kg=None, client=None, log_fn=print) ->
 def summary_for_attackers(findings: list[dict], limit: int = 12) -> str:
     """Compact text: reachable dependency vulnerabilities and the resource each runs on."""
     lines = []
-    for f in [x for x in findings if x["reachability"] != "not_imported"][:limit]:
+    for f in [x for x in findings if x["reachability"] != "not_imported" or x.get("malicious")][:limit]:
         where = f["hits"][0] if f["hits"] else (f["imports"][0] if f["imports"] else f["source"])
-        lines.append(f"- {f['resource']} runs {f['source']}/ which uses {f['package']} {f['version']}: {f['advisory']} "
+        mal = "KNOWN MALWARE (runs at install time): " if f.get("malicious") else ""
+        lines.append(f"- {mal}{f['resource']} runs {f['source']}/ which uses {f['package']} {f['version']}: {f['advisory']} "
                      f"({f['summary'][:90]}). Reachability: {f['reachability']} at {where}. KEV: "
                      f"{'yes' if f['in_kev'] else 'no'}, EPSS: {f['epss'] if f['epss'] is not None else '?'}, "
                      f"fixed in: {', '.join(f['fixed_versions'][:3]) or 'no fix yet'}")

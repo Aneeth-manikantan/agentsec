@@ -3,6 +3,7 @@
     not reachable            -> document, upgrade on the normal schedule
     reachable, patch exists  -> patch: upgrade (pull request with tests)
     reachable, no patch      -> isolate at infrastructure level (proposal, human approves)
+    known malware (OSV MAL-) -> remove, critical, whatever the reachability: it runs at install time
 Every decision is recorded with dates as evidence (PCI DSS 6.3.3 expects critical patches within a month).
 """
 
@@ -17,7 +18,7 @@ from agentsec.deps.reachability import Reachability
 
 @dataclass
 class Decision:
-    action: str  # document | patch | isolate
+    action: str  # document | patch | isolate | remove
     priority: str  # critical | high | medium | low
     reason: str
     upgrade_to: str | None
@@ -26,6 +27,8 @@ class Decision:
 
 
 def priority(adv: Advisory, reach: Reachability) -> str:
+    if adv.malicious:
+        return "critical"
     if reach.status == "not_imported":
         return "low"
     if adv.in_kev:
@@ -38,6 +41,10 @@ def priority(adv: Advisory, reach: Reachability) -> str:
 def decide(adv: Advisory, reach: Reachability) -> Decision:
     now = datetime.now(UTC).isoformat(timespec="seconds")
     prio = priority(adv, reach)
+    if adv.malicious:
+        return Decision("remove", prio, f"{adv.package} {adv.version} is a known malicious package ({adv.key}). Its "
+                        "code runs when it is installed, so reachability does not matter. Remove it, rotate any "
+                        "secrets on machines that installed it, and check the build history.", None, now, True)
     newer = [v for v in adv.fixed_versions if _version_key(v) > _version_key(adv.version)]
     target = newer[0] if newer else None
     if reach.status == "not_imported":

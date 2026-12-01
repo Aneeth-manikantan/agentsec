@@ -28,6 +28,11 @@ class Advisory:
     in_kev: bool = False
     epss: float | None = None
     epss_percentile: float | None = None
+    malicious: bool = False  # OSV MAL- record (OpenSSF malicious-packages): the package itself is malware
+
+
+def is_malicious(ids: list[str]) -> bool:
+    return any(i.startswith("MAL-") for i in ids)
 
 
 def _fixed_versions(vuln: dict, package: str) -> list[str]:
@@ -67,8 +72,10 @@ def merge_by_cve(package: Package, vulns: list[dict]) -> list[Advisory]:
         cves = sorted({a for v in vs for a in v.get("aliases", []) + [v["id"]] if a.startswith("CVE-")})
         cwes = sorted({c for v in vs for c in (v.get("database_specific") or {}).get("cwe_ids", [])})
         fixed = sorted({f for v in vs for f in _fixed_versions(v, package.name)}, key=_version_key)
-        out.append(Advisory(key, package.name, package.version, sorted(v["id"] for v in vs), cves,
-                            primary.get("summary") or "", (primary.get("details") or "")[:4000], fixed, cwes))
+        ids = sorted(v["id"] for v in vs)
+        out.append(Advisory(key, package.name, package.version, ids, cves,
+                            primary.get("summary") or "", (primary.get("details") or "")[:4000], fixed, cwes,
+                            malicious=is_malicious(ids)))
     return out
 
 

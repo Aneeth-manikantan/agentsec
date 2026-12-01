@@ -117,26 +117,18 @@ def scan(path: str = typer.Argument(..., help="Folder with Terraform code."),
     typer.echo(f"\nFull result: {out}")
 
 
-@app.command("deps")
-def deps(path: str = typer.Argument(..., help="Python project folder."),
-         out: str = typer.Option("out/deps.json", help="Where to write the full JSON result.")):
-    """Check Python dependencies: advisories, exploitation signals, reachability and the policy decision."""
+def _analyse_deps(root, packages) -> list[dict]:
+    """Advisories, reachability and the policy decision for each package (needs network: OSV, EPSS)."""
     from dataclasses import asdict
-    from pathlib import Path
 
     from agentsec.deps.advisories import collect
-    from agentsec.deps.lockfiles import find_packages
     from agentsec.deps.policy import decide
     from agentsec.deps.reachability import advisory_symbols, analyse
     from agentsec.kg.query import KnowledgeGraph
 
-    root = Path(path)
-    packages = find_packages(root)
-    typer.echo(f"Packages: {len(packages)} ({', '.join(f'{p.name}=={p.version}' for p in packages)})")
     kg = KnowledgeGraph()
-    advisories = collect(packages, kg=kg)
     results = []
-    for adv in advisories:
+    for adv in collect(packages, kg=kg):
         reach = analyse(root, adv.package, advisory_symbols(f"{adv.summary}\n{adv.details}", adv.package))
         dec = decide(adv, reach)
         ctx = kg.cve_context(adv.key, adv.cwes) if adv.key.startswith("CVE-") else {}
@@ -144,6 +136,21 @@ def deps(path: str = typer.Argument(..., help="Python project folder."),
                         "attack_techniques": [t["technique_id"] for t in ctx.get("techniques_direct", [])]})
     order = {"critical": 0, "high": 1, "medium": 2, "low": 3}
     results.sort(key=lambda r: (order[r["decision"]["priority"]], -(r["advisory"]["epss"] or 0)))
+    return results
+
+
+@app.command("deps")
+def deps(path: str = typer.Argument(..., help="Python project folder."),
+         out: str = typer.Option("out/deps.json", help="Where to write the full JSON result.")):
+    """Check Python dependencies: advisories, exploitation signals, reachability and the policy decision."""
+    from pathlib import Path
+
+    from agentsec.deps.lockfiles import find_packages
+
+    root = Path(path)
+    packages = find_packages(root)
+    typer.echo(f"Packages: {len(packages)} ({', '.join(f'{p.name}=={p.version}' for p in packages)})")
+    results = _analyse_deps(root, packages)
     Path(out).parent.mkdir(parents=True, exist_ok=True)
     Path(out).write_text(json.dumps({"root": str(root), "results": results}, indent=2))
 
@@ -153,9 +160,31 @@ def deps(path: str = typer.Argument(..., help="Python project folder."),
         a, d, rc = r["advisory"], r["decision"], r["reachability"]
         where = f" ({rc['symbol_hits'][0]['file']}:{rc['symbol_hits'][0]['line']})" if rc["symbol_hits"] else ""
         epss = f"{a['epss']:.3f}" if a["epss"] is not None else "-"
+        mal = "  ⚠ KNOWN MALWARE" if a.get("malicious") else ""
         typer.echo(f"{d['priority']:9} {d['action']:9} {a['package']:10} {a['key']:16} {'yes' if a['in_kev'] else 'no':4} "
-                   f"{epss:6} {rc['status']}{where}")
+                   f"{epss:6} {rc['status']}{where}{mal}")
     typer.echo(f"\nFull result: {out}")
+
+
+@app.command("sbom")
+def sbom(path: str = typer.Argument(..., help="Project folder (Python lockfiles or pinned requirements)."),
+         out: str = typer.Option("out/sbom.cdx.json", help="Where to write the CycloneDX JSON."),
+         vulns: bool = typer.Option(True, help="Attach advisories, reachability and decisions (needs network).")):
+    """Software bill of materials (CycloneDX 1.6): the PCI DSS 6.3.2 inventory of third-party components."""
+    from pathlib import Path
+
+    from agentsec.deps import sbom as cdx
+    from agentsec.deps.lockfiles import find_packages
+
+    root = Path(path)
+    packages = find_packages(root)
+    findings = cdx.flat_findings(_analyse_deps(root, packages)) if vulns and packages else []
+    doc = cdx.build(root, findings, packages)
+    Path(out).parent.mkdir(parents=True, exist_ok=True)
+    Path(out).write_text(json.dumps(doc, indent=2))
+    mal = sum(f.get("malicious", False) for f in findings)
+    typer.echo(f"{len(doc['components'])} components, {len(doc.get('vulnerabilities', []))} vulnerabilities"
+               + (f", {mal} KNOWN MALWARE" if mal else "") + f"\nSBOM: {out}")
 
 
 @app.command("attack")
@@ -208,6 +237,12 @@ def attack(path: str = typer.Argument(..., help="Folder with Terraform code."),
     result = run_team(client, Path(path), KnowledgeGraph(), out_dir, tiers=tiers, max_fix=max_fix, log_fn=log,
                       max_rounds=max_rounds, token_budget=budget,
                       with_deps=deps)
+    from agentsec.deps import sbom as cdx
+    from agentsec.report.patches import write_patches
+
+    (out_dir / "sbom.cdx.json").write_text(json.dumps(cdx.build(Path(path), result.get("dependencies") or []), indent=2))
+    result["sbom"] = "sbom.cdx.json"
+    result["patches"] = write_patches(result, out_dir)
     (out_dir / "report.md").write_text(render(result))
     c = result["cost"]
     typer.echo(f"\nDone. {len(result['paths'])} paths. Tokens {c['input_tokens']:,} in / {c['output_tokens']:,} out "

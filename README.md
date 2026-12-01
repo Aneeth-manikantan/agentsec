@@ -26,7 +26,9 @@ brew install hashicorp/tap/terraform
 ```bash
 uv run agentsec kg build                                  # download sources, build data/knowledge.duckdb
 uv run agentsec scan testbeds/terragoat/terraform/aws     # Checkov findings → PCI DSS / DORA with confidence
-uv run agentsec deps testbeds/vulnapp                     # Python advisories, KEV/EPSS, reachability, decision
+uv run agentsec deps testbeds/vulnapp                     # Python advisories, KEV/EPSS, reachability, decision, malware
+uv run agentsec sbom testbeds/finapp                      # CycloneDX 1.6 software list (PCI DSS 6.3.2)
+uv run agentsec attack testbeds/finapp                    # agent team → out/team/<run>/report.md, sbom.cdx.json, fixes/*.patch
 uv run agentsec kg query technique T1562.008              # ad-hoc knowledge lookups
 uv run pytest                                             # tests (network tests: -m network)
 ```
